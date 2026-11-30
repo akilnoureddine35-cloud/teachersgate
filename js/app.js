@@ -4,7 +4,7 @@
 
 // ============================================================ settings
 const API_URL = 'https://script.google.com/macros/s/AKfycbw0oU6NGphnjOowb1XWzdHcpESgh0eG78vFlKOhG_iNHF6_5S9mg7QHAPW3OmQiD242tQ/exec';
-const VERSION = '2.1.1';
+const VERSION = '2.1.2';
 const API_VERSION = '2.1.0';   // must equal API_VERSION in backend/Code.gs; otherwise the server was not redeployed
 let serverOutdated = false;
 const CENTERS = {
@@ -290,7 +290,8 @@ function flagOverlay() {
 
 function lateOverlay() {
   if (!S.att.lateOpen) return '';
-  return '<div class="overlay" data-act="lateCancel"><div class="sheet" onclick="event.stopPropagation()">' +
+  // the overlay closes only when the dark background itself is tapped (see actions.lateCancel)
+  return '<div class="overlay" data-act="lateCancel"><div class="sheet">' +
     '<div class="row" style="margin-bottom:10px">' + ico('timer', 'warn') + '<b class="grow" style="font-size:17px">كم دقيقة تأخّر التلميذ؟</b></div>' +
     '<div class="field"><label>الدقائق</label><input class="input" type="number" inputmode="numeric" min="1" max="180" data-late value="' + esc(S.att.lateMinutes) + '" placeholder="مثلاً 4"></div>' +
     '<div class="chips" style="margin-top:10px">' + ['5', '10', '15', '20', '30'].map(m => '<button class="chip ' + (S.att.lateMinutes === m ? 'on' : '') + '" data-act="lateQuick" data-m="' + m + '">' + m + '</button>').join('') + '</div>' +
@@ -978,7 +979,11 @@ const actions = {
     S.att.lateOpen = false;
     paint();
   },
-  lateCancel: (d, el, ev) => { if (ev && ev.target !== el) return; S.att.lateOpen = false; S.att.lateRow = null; paint(); },
+  lateCancel: (d, el, ev) => {
+    // a tap inside the white box does nothing; only the dark background or the cancel button closes it
+    if (el.classList.contains('overlay') && ev && ev.target !== el) return;
+    S.att.lateOpen = false; S.att.lateRow = null; paint();
+  },
   kClear: () => { setCur(''); paint(); },
   kNext: () => { if (S.att.kIdx < attOrder().length - 1) S.att.kIdx++; paint(); },
   kPrev: () => { if (S.att.kIdx > 0) S.att.kIdx--; paint(); },
