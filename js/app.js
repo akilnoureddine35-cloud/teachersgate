@@ -1,15 +1,16 @@
 'use strict';
-/* Teachers' Gate web — v1.8.0. Screens, services and look follow the Android app.
-   Speed: data is kept on the phone (localStorage) and shown at once; fresh data is loaded in the background. */
+/* Teachers' Gate web — v2.0.0. Same screens, services and rules as the Android app.
+   Speed: the data of the last visit is kept on the phone and shown at once; fresh data loads in the background. */
 
 // ============================================================ settings
-const API_URL = 'https://script.google.com/macros/s/AKfycbw0oU6NGphnjOowb1XWzdHcpESgh0eG78vFlKOhG_iNHF6_5S9mg7QHAPW3OmQiD242tQ/exec';   // Web app URL of the Apps Script backend (see GUIDE.md)
-const VERSION = '1.9.0';
+const API_URL = 'https://script.google.com/macros/s/AKfycbw0oU6NGphnjOowb1XWzdHcpESgh0eG78vFlKOhG_iNHF6_5S9mg7QHAPW3OmQiD242tQ/exec';
+const VERSION = '2.1.1';
+const API_VERSION = '2.1.0';   // must equal API_VERSION in backend/Code.gs; otherwise the server was not redeployed
+let serverOutdated = false;
 const CENTERS = {
   ouahsnan: { nameAr: 'مركز واحسنان للتكوين و الدعم المدرسي', logo: 'img/logo_ouahsnan.png' },
   green: { nameAr: 'جرين سكول', logo: 'img/logo_green_school.png' },
 };
-// same screens, titles, subtitles, icons and sections as the Android drawer
 const DESTS = [
   { id: 'home', title: 'الرئيسية', sub: 'لوحة التحكم', icon: 'home', section: '' },
   { id: 'attendance', title: 'حصة اليوم', sub: 'الحضور والغياب والنقاط', icon: 'how_to_reg', section: 'الحصص' },
@@ -29,7 +30,7 @@ const DESTS = [
 ];
 const DEST = Object.fromEntries(DESTS.map(d => [d.id, d]));
 const SECTION_ORDER = ['الحصص', 'الملاحظات', 'الإدارة', 'الأداء', 'عام'];
-const TILE_HIDDEN = ['home', 'notifications', 'qr'];          // same as the Android home grid
+const TILE_HIDDEN = ['home', 'notifications', 'qr'];
 const NAV = [
   { id: 'home', label: 'الرئيسية', icon: 'home' },
   { id: 'attendance', label: 'الحصة', icon: 'how_to_reg' },
@@ -39,12 +40,14 @@ const NAV = [
 ];
 const MONTHS = ['يناير', 'فبراير', 'مارس', 'أبريل', 'ماي', 'يونيو', 'يوليوز', 'غشت', 'شتنبر', 'أكتوبر', 'نونبر', 'دجنبر'];
 const DAYS_AR = ['الاثنين', 'الثلاثاء', 'الأربعاء', 'الخميس', 'الجمعة', 'السبت', 'الأحد'];
+// the points and the keypad numbers 1..20 are only for these levels
+const POINT_LEVELS = ['الأولى إعدادي', 'الثانية إعدادي', 'الثالثة إعدادي', 'دورة اللغات'];
 const HOWTO = [
   { t: 'تسجيل الدخول', i: 'login', s: ['اكتب اسم المستخدم وكلمة المرور.', 'اختر المركز الذي تعمل فيه.', 'تبقى مسجلاً حتى تضغط «تسجيل الخروج».'] },
   { t: 'الصفحة الرئيسية', i: 'home', s: ['بطاقة «حضورك اليوم» وزر QR في الأعلى.', '«حصص اليوم» لهذا المركز فقط. اضغط الحصة لتسجيل حضور تلاميذها.', 'الخدمات في الأسفل.'] },
-  { t: 'تسجيل الحضور', i: 'how_to_reg', s: ['اختر المستوى والمادة، ثم المجموعة إن لزم.', 'تأكد من البداية والنهاية والنوع، واكتب وقت خروج المجموعة.', 'اكتب الرموز أو اضغط الأزرار (A غائب، L متأخر، H واجب، S أُخرج، M مريض، - غير معني).', 'احفظ الحصة. التلميذ الذي لم تكتب له شيئاً يُسجَّل «-».'] },
+  { t: 'تسجيل الحضور', i: 'how_to_reg', s: ['اختر المستوى والمادة، ثم المجموعة إن لزم. كل مجموعة لها بداية ونوع ووقت خروج.', 'القائمة: اكتب الرموز أو اضغط الأزرار. لوحة الرموز: اضغط الرمز ثم «التالي».', 'الرموز: P حاضر، A غائب، L متأخر (L(4) أو L12(4))، H واجب، S أُخرج، M مريض، - غير معني، X بدون بيانات.', 'احفظ الحصة. كل مجموعة تُرسل كأنها حصة مستقلة.'] },
   { t: 'تنبيه الإدارة', i: 'warning', s: ['تظهر ملاحظة إذا تكرر عند تلميذ الغياب أو التأخر أكثر من 3 مرات في الشهر، أو أُخرج من حصة ولم يدخل بعدها.', 'أرسله إلى الإدارة في أقرب وقت ليبرّر.'] },
-  { t: 'الأرشيف (للاطلاع فقط)', i: 'inventory_2', s: ['لا يمكن تعديل أي حصة من الأرشيف.', 'الفلاتر: الحصص، الشهر، التلاميذ والمجموعات.', 'في الأولى والثانية والثالثة إعدادي و دورة اللغات يظهر عمود النقاط.'] },
+  { t: 'الأرشيف (للاطلاع فقط)', i: 'inventory_2', s: ['لا يمكن تعديل أي حصة من الأرشيف.', 'الفلاتر: الحصص، الشهر، التلاميذ والمجموعات.'] },
   { t: 'استعمال الزمن', i: 'calendar_month', s: ['جدول الأسبوع لكل المراكز. الحصة المسجّلة تظهر بعلامة ✓.'] },
   { t: 'الملاحظات', i: 'sticky_note_2', s: ['«ملاحظاتي»: اكتب ملاحظة لكل تلميذ (30 كلمة كحد أقصى).', '«ملاحظات الأساتذة»: اقرأ كل الملاحظات، وعدّل ملاحظاتك أنت فقط.'] },
   { t: 'QR والطلبات', i: 'qr_code_scanner', s: ['تسجيل الدخول والخروج بالرمز الموجود عند المدخل.', 'طلب حصة، والشكايات، ومتابعة كل طلباتك وردود الإدارة.', 'طباعة الدروس: اختر نوع الورق والحجم والعدد والمستوى ثم أرسل التقرير.'] },
@@ -63,20 +66,30 @@ const timeOk = v => /^\d{1,2}:\d{2}$/.test(v || '');
 const monthLabel = key => { const p = key.split('-'); return MONTHS[+p[1] - 1] + ' ' + p[0]; };
 const todayKey = () => { const d = new Date(); return d.getFullYear() + '-' + String(d.getMonth() + 1).padStart(2, '0') + '-' + String(d.getDate()).padStart(2, '0'); };
 const unique = a => [...new Set(a)];
+const isMiddle = level => POINT_LEVELS.some(p => norm(p) === norm(level));
 function toast(text) {
   const t = $('#toast');
   t.textContent = text; t.classList.add('show');
   clearTimeout(toast.t); toast.t = setTimeout(() => t.classList.remove('show'), 2600);
 }
+/** Same grammar as util/GradeCode.kt in the Android app and normalizeCode in backend/Code.gs. */
 function validCode(c) {
   const s = (c || '').toUpperCase().replace(/\s/g, '');
-  if (s === '' || s === '-' || s === 'A' || s === 'P') return true;
+  if (s === '' || s === '-' || s === 'A' || s === 'P' || s === 'X') return true;
   if (/^\d{1,2}([.,]\d{1,2})?$/.test(s)) return parseFloat(s.replace(',', '.')) <= 20;
-  return /^((H|S|M)(P|\d{1,2})?|L\d{1,2}(\(\d{1,3}\))?)+(\(\d{1,3}\))?$/.test(s);
+  const m = /^([HSML]+)(P|\d{1,2})?(?:\((\d{1,3})\))?$/.exec(s);
+  if (!m) return false;
+  const flags = m[1];
+  if (new Set(flags.split('')).size !== flags.length) return false;
+  if (m[2] && m[2] !== 'P' && parseInt(m[2], 10) > 20) return false;
+  if ((flags.indexOf('L') >= 0) !== !!m[3]) return false;          // minutes: required with L, nowhere else
+  if (m[3] && (parseInt(m[3], 10) < 1 || parseInt(m[3], 10) > 180)) return false;
+  return true;
 }
 function describe(code) {
   const c = (code || '').toUpperCase();
   if (!c || c === '-') return '';
+  if (c === 'X') return 'بدون بيانات';
   if (c === 'A') return 'غائب';
   if (c === 'P') return 'حاضر (P)';
   if (/^[\d.,]+$/.test(c)) return 'نقطة ' + c;
@@ -89,7 +102,7 @@ function describe(code) {
 }
 function categoryOf(code) {
   const v = (code || '').toUpperCase();
-  if (!v || v === '-') return 'none';
+  if (!v || v === '-' || v === 'X') return 'none';
   if (v === 'A') return 'absent';
   if (v.includes('L')) return 'late';
   if (/[HSM]/.test(v)) return 'other';
@@ -98,23 +111,23 @@ function categoryOf(code) {
 function chipFor(code) {
   const v = (code || '').toUpperCase();
   let cls = 'ok';
-  if (!v || v === '-') cls = 'none';
+  if (!v || v === '-' || v === 'X') cls = 'none';
   else if (v === 'A') cls = 'abs';
   else if (v.includes('L')) cls = 'late';
   else if (/[HSM]/.test(v)) cls = 'oth';
-  return '<span class="gc ' + cls + '">' + esc(v || '—') + '</span>';
+  return '<span class="gc ' + cls + '">' + esc(v || 'X') + '</span>';
 }
 const skel = () => '<div class="skeleton"></div>';
 const card = (icoName, title, body, tint) =>
-  '<div class="card"><div class="row" style="margin-bottom:12px"><div class="iconTile ' + (tint || 'a') + '">' + ico(icoName) + '</div><b class="grow">' + title + '</b></div>' + body + '</div>';
+  '<section class="card"><header class="card-head"><div class="iconTile ' + (tint || 'a') + '">' + ico(icoName) + '</div><b class="grow">' + title + '</b></header>' + body + '</section>';
 const banner = (icoName, title, sub) =>
   '<div class="banner"><span class="deco1"></span><span class="deco2"></span><div class="row"><div class="ic">' + ico(icoName) + '</div>' +
   '<div class="txt"><h1>' + esc(title) + '</h1>' + (sub ? '<p>' + esc(sub) + '</p>' : '') + '</div></div>' +
   '<div class="wm"><img src="' + CENTERS[S.center].logo + '" alt=""></div></div>';
-const levelsOf = () => unique(((S.data['as:' + S.center] || { assignments: [] }).assignments || []).map(x => x.level));
 const assignmentsOf = () => (S.data['as:' + S.center] || { assignments: [] }).assignments || [];
+const levelsOf = () => unique(assignmentsOf().map(x => x.level));
 
-// ============================================================ API (one request per action; errors shown as text)
+// ============================================================ API
 async function api(action, body) {
   if (API_URL.indexOf('PASTE') === 0) throw new Error('لم يتم ضبط رابط الخادم في الملف js/app.js (API_URL).');
   const payload = Object.assign({ action: action }, body || {});
@@ -124,6 +137,10 @@ async function api(action, body) {
   try {
     const res = await fetch(API_URL, { method: 'POST', headers: { 'Content-Type': 'text/plain;charset=utf-8' }, body: JSON.stringify(payload), signal: ctl.signal });
     const data = await res.json();
+    if (data.apiVersion !== undefined && data.apiVersion !== API_VERSION && !serverOutdated) {
+      serverOutdated = true;
+      paint();
+    }
     if (data.error) {
       if (/انتهت الجلسة/.test(data.error)) logout(true);
       throw new Error(data.error);
@@ -160,7 +177,7 @@ function refreshSoon() {
   paint();
 }
 
-/** Loads what a screen needs. Each call returns quickly when the saved copy is recent. */
+/** Loads what a screen needs; returns at once when the saved copy is recent. */
 async function ensure(dest) {
   const c = S.center;
   const jobs = [];
@@ -174,8 +191,25 @@ async function ensure(dest) {
   await Promise.all(jobs);
 }
 
+/** After the login: keep the lists of today on the phone (students of every subject), in the background. */
+async function prefetchAll() {
+  try {
+    await ensure('attendance');
+    for (const x of assignmentsOf().slice(0, 10)) {
+      const key = 'st:' + S.center + ':' + x.level + ':' + x.subject + ':' + todayKey();
+      if (load('tg.c.' + key)) continue;
+      const r = await api('students', { center: S.center, level: x.level, subject: x.subject });
+      save('tg.c.' + key, { at: Date.now(), v: r });
+    }
+  } catch (e) { /* best effort */ }
+}
+
 // ============================================================ state
-const freshAtt = () => ({ assignment: null, group: null, students: [], flags: {}, groups: [], done: [], codes: {}, start: '', end: '', type: '', exits: {}, flagKey: null, flagList: null, busy: false });
+const freshAtt = () => ({
+  assignment: null, selected: null, students: [], flags: {}, groups: [], done: [], today: { details: {}, exits: {} },
+  entries: {}, codes: {}, keypad: false, kIdx: 0, busy: false, flagList: null, flagKey: null, draftKey: null,
+  lateOpen: false, lateMinutes: '', loading: false,
+});
 const S = {
   session: load('tg.session'),
   center: load('tg.center'),
@@ -193,7 +227,7 @@ const S = {
   theme: localStorage.getItem('tg.theme') || 'system',
 };
 
-// ============================================================ shell: top bar, drawer, bottom navigation, content
+// ============================================================ shell
 function paint() {
   const app = $('#app');
   S.pending = false;
@@ -201,7 +235,7 @@ function paint() {
   if (!S.center) { document.body.dataset.center = ''; app.innerHTML = pickView(); return; }
   document.body.dataset.center = S.center;
   const d = DEST[S.dest] || DEST.home;
-  app.innerHTML = topbarHtml(d) + '<main class="content">' + contentOf(S.dest) + '</main>' + bottomNavHtml(d) + drawerHtml() + flagOverlay();
+  app.innerHTML = topbarHtml(d) + '<main class="content">' + serverNotice() + contentOf(S.dest) + '</main>' + bottomNavHtml(d) + drawerHtml() + flagOverlay() + lateOverlay();
 }
 
 function topbarHtml(d) {
@@ -227,9 +261,7 @@ function bottomNavHtml(d) {
 function drawerHtml() {
   const t = S.session.teacher;
   const multi = t.centers.length > 1;
-  let items = '';
-  const home = DEST.home;
-  items += '<button class="ditem ' + (S.dest === 'home' ? 'on' : '') + '" data-act="go" data-d="home">' + ico(home.icon) + esc(home.title) + '</button>';
+  let items = '<button class="ditem ' + (S.dest === 'home' ? 'on' : '') + '" data-act="go" data-d="home">' + ico(DEST.home.icon) + esc(DEST.home.title) + '</button>';
   SECTION_ORDER.forEach(sec => {
     const list = DESTS.filter(x => x.section === sec);
     if (!list.length) return;
@@ -252,8 +284,18 @@ function flagOverlay() {
   return '<div class="overlay" data-act="closeFlags"><div class="sheet">' +
     '<div class="row" style="margin-bottom:8px">' + ico('warning', 'err') + '<b class="grow" style="font-size:17px">ملاحظة: تلاميذ يجب إرسالهم إلى الإدارة</b></div>' +
     '<div class="muted" style="margin-bottom:10px">أرسل هؤلاء التلاميذ إلى الإدارة في أقرب وقت لتبرير وضعيتهم، قبل تسجيل غياب اليوم. (احتساب شهر ' + esc(monthLabel(todayKey().slice(0, 7))) + ')</div>' +
-    S.att.flagList.map(f => '<div style="border-top:1px solid var(--line);padding:10px 0"><b>' + esc(f.name) + '</b><div class="flagtxt">' + esc(f.reasons.join(' • ')) + '</div></div>').join('') +
+    S.att.flagList.map(f => '<div class="flag-line"><b>' + esc(f.name) + '</b><div class="flagtxt">' + esc(f.reasons.join(' • ')) + '</div></div>').join('') +
     '<button class="btn" style="margin-top:8px" data-act="closeFlags">فهمت</button></div></div>';
+}
+
+function lateOverlay() {
+  if (!S.att.lateOpen) return '';
+  return '<div class="overlay" data-act="lateCancel"><div class="sheet" onclick="event.stopPropagation()">' +
+    '<div class="row" style="margin-bottom:10px">' + ico('timer', 'warn') + '<b class="grow" style="font-size:17px">كم دقيقة تأخّر التلميذ؟</b></div>' +
+    '<div class="field"><label>الدقائق</label><input class="input" type="number" inputmode="numeric" min="1" max="180" data-late value="' + esc(S.att.lateMinutes) + '" placeholder="مثلاً 4"></div>' +
+    '<div class="chips" style="margin-top:10px">' + ['5', '10', '15', '20', '30'].map(m => '<button class="chip ' + (S.att.lateMinutes === m ? 'on' : '') + '" data-act="lateQuick" data-m="' + m + '">' + m + '</button>').join('') + '</div>' +
+    '<div class="hint" style="margin-top:10px">الرمز: L(' + esc(S.att.lateMinutes || 'الدقائق') + ') — وإذا كان للتلميذ نقطة تُكتب قبل الدقائق: L12(4)</div>' +
+    '<div class="row" style="margin-top:14px"><button class="btn alt" data-act="lateCancel">إلغاء</button><button class="btn" data-act="lateOk">تأكيد</button></div></div></div>';
 }
 
 function contentOf(dest) {
@@ -266,14 +308,13 @@ function contentOf(dest) {
   return (views[dest] || viewHome)();
 }
 
-// ============================================================ login and center choice
+// ============================================================ login and centre choice
 function loginView() {
   return '<div class="login"><div class="brand">' +
-    '<div style="display:flex;gap:10px;justify-content:center;margin-bottom:12px">' +
-    '<div class="logo-badge" style="width:84px;height:84px;border-radius:22px"><img src="img/logo_ouahsnan.png" alt=""></div>' +
-    '<div class="logo-badge" style="width:84px;height:84px;border-radius:22px"><img src="img/logo_green_school.png" alt=""></div></div>' +
+    '<div class="brand-logos"><div class="logo-badge big"><img src="img/logo_ouahsnan.png" alt=""></div>' +
+    '<div class="logo-badge big"><img src="img/logo_green_school.png" alt=""></div></div>' +
     '<b>Teachers\' Gate</b><span>بوابة الأساتذة</span></div>' +
-    '<form data-form="login"><div class="field"><label>اسم المستخدم</label><input class="input" id="lu" autocapitalize="none" autocomplete="username" required></div>' +
+    '<form data-form="login" class="login-card"><div class="field"><label>اسم المستخدم</label><input class="input" id="lu" autocapitalize="none" autocomplete="username" required></div>' +
     '<div class="field"><label>كلمة المرور</label><input class="input" id="lp" type="password" autocomplete="current-password" required></div>' +
     '<button class="btn" type="submit" id="lbtn">تسجيل الدخول</button></form></div>';
 }
@@ -285,19 +326,19 @@ function pickView() {
       '<button data-act="setCenter" data-c="' + c + '"><div class="logo-badge"><img src="' + CENTERS[c].logo + '" alt=""></div><div><b>' + esc(CENTERS[c].nameAr) + '</b></div></button>').join('') + '</div>';
 }
 
-// ============================================================ home (same as the Android home screen)
+// ============================================================ home
 function clockCard(t) {
-  return '<div class="card"><div class="row" style="margin-bottom:10px">' + ico('qr_code_scanner', 'pr') + '<b class="grow">حضورك اليوم</b>' +
-    '<button class="btn small-btn" data-act="go" data-d="qr">' + ico('qr_code_scanner') + 'QR</button></div>' +
-    (t ? '<div class="clock"><div class="cell"><div class="muted">الدخول</div><b>' + esc(t.clockIn || '—') + '</b></div>' +
-      '<div class="cell"><div class="muted">الخروج</div><b>' + esc(t.clockOut || '—') + '</b></div></div>' : skel()) + '</div>';
+  return '<section class="card"><header class="card-head">' + ico('qr_code_scanner', 'pr') + '<b class="grow">حضورك اليوم</b>' +
+    '<button class="btn small-btn" data-act="go" data-d="qr">' + ico('qr_code_scanner') + 'QR</button></header>' +
+    (t ? '<div class="clock"><div class="cell"><span class="muted">الدخول</span><b>' + esc(t.clockIn || '—') + '</b></div>' +
+      '<div class="cell"><span class="muted">الخروج</span><b>' + esc(t.clockOut || '—') + '</b></div></div>' : skel()) + '</section>';
 }
 function lessonCard(l, idx) {
   return '<button class="lesson ' + (l.recorded ? 'done' : '') + '" data-act="openTT" data-i="' + idx + '">' +
     '<span class="time">' + esc(l.start) + (l.end ? ' – ' + esc(l.end) : '') + (l.recorded ? '  ✓' : '') + '</span>' +
     '<span class="sub">' + esc(l.subject) + '</span>' +
     '<span class="meta">' + esc(l.level) + (l.group ? ' • ' + esc(l.group) : '') + ' • ' + esc(CENTERS[l.center].nameAr) + '</span>' +
-    '<span class="act">' + ico(l.recorded ? 'check_circle' : 'arrow_back', '') + (l.recorded ? 'مسجّلة — تعديل الحضور' : 'تسجيل الحضور') + '</span></button>';
+    '<span class="act">' + ico(l.recorded ? 'check_circle' : 'arrow_back') + (l.recorded ? 'مسجّلة — تعديل الحضور' : 'تسجيل الحضور') + '</span></button>';
 }
 function viewHome() {
   const c = S.center;
@@ -311,7 +352,7 @@ function viewHome() {
     const here = all.filter(l => l.center === c);
     const other = all.filter(l => l.center !== c);
     if (!here.length) {
-      h += '<div class="card"><div class="row">' + '<div class="iconTile" style="background:var(--surface-variant);color:var(--muted)">' + ico('event_busy') + '</div>' +
+      h += '<div class="card"><div class="row"><div class="iconTile" style="background:var(--surface-variant);color:var(--muted)">' + ico('event_busy') + '</div>' +
         '<div class="grow"><b>اليوم لا توجد لك حصص في هذا المركز.</b><div class="small" style="margin-top:3px">' +
         (other.length ? 'لديك حصص اليوم في ' + esc(CENTERS[other[0].center].nameAr) + '. انتقل إلى ذلك المركز.' : 'اليوم يوم راحة.') + '</div></div></div></div>';
     } else {
@@ -325,7 +366,7 @@ function viewHome() {
   return h;
 }
 
-// ============================================================ timetable (all centers, this week)
+// ============================================================ timetable
 function viewTimetable() {
   const tt = S.data.tt;
   if (!tt) return skel();
@@ -338,20 +379,283 @@ function viewTimetable() {
   return html || '<div class="card muted">لا توجد حصص في جدولك هذا الأسبوع.</div>';
 }
 
-// ============================================================ attendance (same rules as the Android screen)
-function exitSlots() {
-  const g = S.att.group;
-  if (g) return [{ n: g.number, label: 'وقت خروج ' + g.name }];
-  const map = {};
-  S.att.groups.forEach(x => { (map[x.number] = map[x.number] || []).push(x.name); });
-  const ns = Object.keys(map).map(Number).sort((a, b) => a - b);
-  if (!ns.length) return [{ n: 1, label: 'وقت الخروج' }];
-  return ns.map(n => ({ n: n, label: 'وقت خروج ' + map[n].join(' / ') }));
+// ============================================================ attendance
+/** Blocks of the send: one per group (students in no group join the first group), or the whole class. */
+function attBlocks(onlySelected) {
+  const a = S.att;
+  const list = a.students || [];
+  let out;
+  if (!a.groups.length) out = [{ label: 'الكل', number: 1, group: null, students: list }];
+  else {
+    const groups = a.groups.slice().sort((x, y) => x.number - y.number);
+    const memberOf = s => groups.find(g => (g.students || []).some(n => norm(n) === norm(s.name)));
+    out = [];
+    groups.forEach((g, i) => {
+      const members = list.filter(s => { const o = memberOf(s); return o === g || (!o && i === 0); });
+      if (members.length) out.push({ label: g.name, number: g.number, group: g, students: members });
+    });
+  }
+  if (onlySelected && a.selected) out = out.filter(b => b.label === a.selected);
+  return out;
 }
+const attOrder = () => attBlocks(true).flatMap(b => b.students);
+
+/** The exit rows of this subject's groups: every group needs 1, 2 or 3, and no two groups may share one. */
+function attNumberProblem() {
+  const gs = S.att.groups || [];
+  const bad = gs.filter(g => !(g.number >= 1 && g.number <= 3));
+  if (bad.length) return 'رقم المجموعة «' + bad[0].name + '» غير واضح: ضع 1 أو 2 أو 3 في اسمها (مثلاً: المجموعة 2).';
+  const seen = {};
+  for (const g of gs) {
+    if (seen[g.number]) return 'المجموعتان «' + seen[g.number] + '» و«' + g.name + '» تأخذان نفس سطر الخروج. صحّح أسماءهما في Grouping.';
+    seen[g.number] = g.name;
+  }
+  return null;
+}
+function serverNotice() {
+  if (!serverOutdated) return '';
+  return '<div class="notice err"><b>الخادم يحتاج تحديثاً.</b> انسخ backend/Code.gs من النسخة الجديدة في Apps Script ثم انشر «نسخة جديدة». حتى ذلك الحين لا تُضمن النتائج.</div>';
+}
+const attCurrent = () => attOrder()[S.att.kIdx] || null;
+function entry(label) {
+  return S.att.entries[label] || (S.att.entries[label] = { start: '', end: '', type: '', exit: '' });
+}
+function lessonFor(lessons, g) {
+  return lessons.find(l => g && norm(l.group) === norm(g.name)) ||
+    lessons.find(l => !g || !l.group) || lessons[0] || null;
+}
+function prefillEntries() {
+  const a = S.att.assignment;
+  if (!a) return;
+  const today = S.att.today || { details: {}, exits: {}, codes: {} };
+  // codes already written today show again; a draft typed on this device wins (applied at the end)
+  Object.keys(today.codes || {}).forEach(row => { if (!S.att.codes[row]) S.att.codes[row] = today.codes[row]; });
+  const lessons = S.data.tt ? S.data.tt.lessons.filter(l => l.center === S.center && l.date === todayKey() &&
+    norm(l.level) === norm(a.level) && norm(l.subject) === norm(a.subject)) : [];
+  attBlocks(false).forEach(b => {
+    if (S.att.entries[b.label]) return;
+    const lesson = lessonFor(lessons, b.group) || {};
+    const saved = today.details[norm(b.label)] || {};
+    S.att.entries[b.label] = {
+      start: saved.start || lesson.start || '',
+      end: lesson.end || '',
+      type: saved.type || lesson.type || '',
+      exit: today.exits[b.number] || '',
+    };
+  });
+  const d = S.att.draftKey ? load(S.att.draftKey) : null;
+  if (d) {
+    Object.assign(S.att.codes, d.codes || {});
+    Object.keys(d.entries || {}).forEach(k => { S.att.entries[k] = Object.assign({}, S.att.entries[k] || {}, d.entries[k]); });
+  }
+}
+function saveDraft() {
+  if (S.att.draftKey) save(S.att.draftKey, { codes: S.att.codes, entries: S.att.entries });
+}
+const draftKeyOf = a => ['tg.draft', S.center, S.session.username, a.level, a.subject, todayKey()].join('|');
+
+function applyStudents(r) {
+  S.att.students = r.students;
+  S.att.flags = r.flags;
+  S.att.groups = r.groups;
+  S.att.done = r.doneGroups;
+  S.att.today = r.today || { details: {}, exits: {} };
+  if (!S.att.flagKey && Object.keys(S.att.flags).length) {
+    S.att.flagKey = 'shown';
+    S.att.flagList = Object.values(S.att.flags);
+  }
+  prefillEntries();
+}
+
+async function selectAssign(a, lesson) {
+  S.att = freshAtt();
+  S.att.assignment = a;
+  S.att.draftKey = draftKeyOf(a);
+  const key = 'st:' + S.center + ':' + a.level + ':' + a.subject + ':' + todayKey();
+  const cachedCopy = load('tg.c.' + key);
+  if (cachedCopy) applyStudents(cachedCopy.v);   // shown at once
+  S.att.loading = !cachedCopy;
+  paint();
+  try {
+    const r = await api('students', { center: S.center, level: a.level, subject: a.subject });
+    save('tg.c.' + key, { at: Date.now(), v: r });
+    if (S.att.assignment !== a) return;           // the teacher chose another subject meanwhile
+    applyStudents(r);
+  } catch (e) { toast(e.message); }
+  S.att.loading = false;
+  if (lesson) {
+    const g = S.att.groups.find(x => norm(x.name) === norm(lesson.group));
+    if (g) S.att.selected = g.name;
+    if (lesson.type) entry(lesson.group || 'الكل').type = lesson.type;
+  }
+  prefillEntries();
+  paint();
+}
+
+async function reloadStudents() {
+  const a = S.att.assignment;
+  if (!a) return;
+  const r = await api('students', { center: S.center, level: a.level, subject: a.subject });
+  applyStudents(r);
+  save('tg.c.st:' + S.center + ':' + a.level + ':' + a.subject + ':' + todayKey(), { at: Date.now(), v: r });
+}
+
+function attLegend() {
+  return '<details class="card legend"><summary>' + ico('info') + '<b>دليل الرموز</b></summary><div class="legend-body">' +
+    legendLine('P', 'var(--ok)', 'حاضر', 'P') + legendLine('A', 'var(--err)', 'غائب', 'A') +
+    legendLine('L', 'var(--warn)', 'متأخر', 'L(4) بدون نقطة — L12(4) مع النقطة') + legendLine('S', 'var(--blue)', 'طُرد من الحصة', 'S أو S12') +
+    legendLine('M', 'var(--blue)', 'غادر مريضاً', 'M أو M10') + legendLine('H', 'var(--secondary)', 'بدون واجب', 'H أو H11') +
+    legendLine('-', 'var(--outline)', 'غير معني', '«-»') + legendLine('X', 'var(--outline)', 'بدون بيانات', 'الخانة الفارغة تُرسل «X»') +
+    (isMiddle(S.att.assignment.level) ? legendLine('1–20', 'var(--blue)', 'النقطة', 'من 1 إلى 20') : '') + '</div></details>';
+}
+function legendLine(k, color, title, rule) {
+  return '<div class="legend-line"><span class="k" style="color:' + color + ';background:color-mix(in srgb,' + color + ' 14%,transparent)">' + esc(k) + '</span>' +
+    '<div class="grow"><b>' + esc(title) + '</b><div class="small">' + esc(rule) + '</div></div></div>';
+}
+
+function blocksCard(blocks) {
+  const types = (S.data['as:' + S.center] || {}).lessonTypes || [];
+  const problem = attNumberProblem();
+  if (problem) return '<div class="notice err">' + esc(problem) + '</div>' + card('info', 'معلومات الحصة', '<p class="hint">' + esc(problem) + '</p>');
+  return card('info', 'معلومات الحصة', '<p class="hint" style="margin:-4px 0 10px">البداية والنوع والخروج لكل مجموعة. الخروج يُكتب في السطر 5 للمجموعة 1، و6 للمجموعة 2، و7 للمجموعة 3.</p>' +
+    blocks.map((b, i) => {
+      const e = entry(b.label);
+      const list = e.type && types.indexOf(e.type) < 0 ? types.concat([e.type]) : types;
+      return (i ? '<hr class="sep">' : '') +
+        '<div class="row block-head"><b class="grow">' + esc(b.label) + '</b><span class="pill soft">' + b.students.length + ' تلميذ</span><span class="pill">السطر ' + (4 + b.number) + '</span></div>' +
+        '<div class="row"><div class="grow field"><label>البداية</label><input class="input" type="time" data-entry="' + esc(b.label) + '|start" value="' + esc(e.start) + '"></div>' +
+        '<div class="grow field"><label>النهاية</label><input class="input" type="time" data-entry="' + esc(b.label) + '|end" value="' + esc(e.end) + '"></div></div>' +
+        '<div class="field" style="margin-top:10px"><label>وقت خروج ' + esc(b.label) + '</label><input class="input" type="time" data-entry="' + esc(b.label) + '|exit" value="' + esc(e.exit) + '"></div>' +
+        '<div class="field" style="margin-top:10px"><label>نوع الحصة</label><div class="chips">' + list.map(t =>
+          '<button class="chip ' + (e.type === t ? 'on' : '') + '" data-act="attType" data-l="' + esc(b.label) + '" data-t="' + esc(t) + '">' + esc(t) + '</button>').join('') + '</div></div>';
+    }).join('') +
+    '<p class="hint" style="margin-top:10px">إذا تُرك وقت الخروج فارغاً يُستعمل وقت نهاية الحصة.</p>');
+}
+
+function studentRow(s, index) {
+  const code = S.att.codes[s.row] || '';
+  const flag = S.att.flags[s.row];
+  const hint = flag ? '<div class="flagtxt">⚠ للإدارة في أقرب وقت: ' + esc(flag.reasons.join(' • ')) + '</div>' : (describe(code) ? '<div class="hint">' + esc(describe(code)) + '</div>' : '');
+  return '<div class="srow ' + (flag ? 'flag' : '') + '" data-row="' + s.row + '"><div class="top"><span class="idx">' + index + '</span>' +
+    '<div class="grow"><b>' + esc(s.name) + '</b>' + hint + '</div>' +
+    '<input class="code" data-code="' + s.row + '" value="' + esc(code) + '" autocapitalize="characters" placeholder="X"></div>' +
+    '<div class="quick">' + quickButtons(s.row) + '</div></div>';
+}
+function quickButtons(row) {
+  const code = (S.att.codes[row] || '').toUpperCase();
+  return ['A', 'L', 'H', 'S', 'M', '-', 'X'].map(f => {
+    const on = (f === 'A' || f === '-' || f === 'X') ? code === f : code.includes(f);
+    return '<button class="qb ' + f + ' ' + (on ? 'on' : '') + '" data-act="quick" data-row="' + row + '" data-f="' + f + '">' + f + '</button>';
+  }).join('');
+}
+function paintRow(row) {
+  const el = document.querySelector('.srow[data-row="' + row + '"]');
+  if (!el) return;
+  el.querySelector('.quick').innerHTML = quickButtons(row);
+  const code = S.att.codes[row] || '';
+  const flag = S.att.flags[row];
+  const slot = el.querySelector('.grow');
+  const name = slot.querySelector('b') ? slot.querySelector('b').textContent : '';
+  slot.innerHTML = '<b>' + esc(name) + '</b>' + (flag ? '<div class="flagtxt">⚠ للإدارة في أقرب وقت: ' + esc(flag.reasons.join(' • ')) + '</div>' : (describe(code) ? '<div class="hint">' + esc(describe(code)) + '</div>' : ''));
+}
+
+function summaryHtml() {
+  const counts = { present: 0, absent: 0, late: 0, other: 0, none: 0 };
+  attOrder().forEach(s => { counts[categoryOf(S.att.codes[s.row])]++; });
+  return [['present', 'حاضر', 'var(--ok)'], ['absent', 'غائب', 'var(--err)'], ['late', 'متأخر', 'var(--warn)'], ['other', 'أخرى', 'var(--blue)'], ['none', 'بدون بيانات', 'var(--muted)']]
+    .map(x => '<div class="stat" style="color:' + x[2] + '"><b>' + counts[x[0]] + '</b><span>' + x[1] + '</span></div>').join('');
+}
+function refreshSummary() {
+  const el = document.getElementById('summary');
+  if (el) el.innerHTML = summaryHtml();
+}
+
+function listPanel(blocks) {
+  let idx = 0;
+  return blocks.map(b => {
+    const head = blocks.length > 1 ? '<div class="sect">' + esc(b.label) + '</div>' : '<div class="row"><div class="grow sect">التلاميذ (' + b.students.length + ')</div></div>';
+    return head + b.students.map(s => studentRow(s, ++idx)).join('');
+  }).join('');
+}
+
+// ---- keypad (one student at a time)
+const FLAG_ORDER = ['H', 'L', 'S', 'M'];
+function partsOf(code) {
+  const c = (code || '').trim().toUpperCase();
+  if (!c) return { special: '', flags: new Set(), grade: '', minutes: '' };
+  if (['A', 'P', '-', 'X'].indexOf(c) >= 0) return { special: c, flags: new Set(), grade: '', minutes: '' };
+  const m = /^([HLSM]*)(\d{1,2})?(?:\((\d{1,3})\))?$/.exec(c);
+  if (!m) return { special: '', flags: new Set(), grade: '', minutes: '' };
+  return { special: '', flags: new Set(m[1].split('')), grade: m[2] || '', minutes: m[3] || '' };
+}
+function codeOf(p) {
+  if (p.special) return p.special;
+  const flags = FLAG_ORDER.filter(f => p.flags.has(f)).join('');
+  return flags + (p.grade || '') + (p.flags.has('L') && p.minutes ? '(' + p.minutes + ')' : '');
+}
+const curCode = () => { const s = attCurrent(); return s ? (S.att.codes[s.row] || '') : ''; };
+function setCur(code) {
+  const s = attCurrent();
+  if (!s) return;
+  S.att.codes[s.row] = code;
+  saveDraft();
+}
+function keypadNumber(n) { const p = partsOf(curCode()); setCur(codeOf({ special: '', flags: p.flags, grade: String(n), minutes: p.minutes })); }
+function keypadFlag(f) {
+  const p = partsOf(curCode());
+  const flags = new Set(p.special ? [] : p.flags);
+  let minutes = p.special ? '' : p.minutes;
+  if (flags.has(f)) { flags.delete(f); if (f === 'L') minutes = ''; } else flags.add(f);
+  setCur(codeOf({ special: '', flags: flags, grade: p.special ? '' : p.grade, minutes: minutes }));
+}
+/** Writes L with its minutes for one row; the flags and the point already there are kept. */
+function setLate(row, minutes) {
+  const p = partsOf(S.att.codes[row] || '');
+  const flags = new Set(p.special ? [] : p.flags);
+  flags.add('L');
+  S.att.codes[row] = codeOf({ special: '', flags: flags, grade: p.special ? '' : p.grade, minutes: String(minutes).replace(/\D/g, '') });
+  saveDraft();
+}
+function keypadLate(minutes) {
+  const s = attCurrent();
+  if (s) setLate(s.row, minutes);
+}
+function keypadPanel() {
+  const s = attCurrent();
+  const order = attOrder();
+  if (!s) return '<div class="card muted">لا يوجد تلاميذ.</div>';
+  const code = curCode();
+  const upper = code.toUpperCase();
+  const flag = S.att.flags[s.row];
+  const nums = isMiddle(S.att.assignment.level);
+  const cur = (upper.match(/\d+/) || [''])[0];
+  const key = (sym, label, active, color, act, extra) =>
+    '<button class="kkey ' + (active ? 'on' : '') + '" style="--kc:' + color + '" data-act="' + act + '" ' + (extra || '') + '><b>' + sym + '</b><span>' + label + '</span></button>';
+  return '<section class="card keypad"><div class="row kp-top"><span class="pill soft">' + (S.att.kIdx + 1) + ' / ' + order.length + '</span><span class="grow"></span>' +
+    '<span class="small">' + esc(code ? (describe(code) || code) : 'بدون رمز — سيُسجَّل X') + '</span></div>' +
+    '<div class="kp-name">' + esc(s.name) + '</div>' +
+    (flag ? '<div class="flagtxt" style="text-align:center">⚠ للإدارة في أقرب وقت: ' + esc(flag.reasons.join(' • ')) + '</div>' : '') +
+    '<div class="kp-code">' + esc(code || '—') + '</div>' +
+    '<div class="kp-row">' +
+    key('P', 'حاضر', upper === 'P', 'var(--ok)', 'kSym', 'data-s="P"') +
+    key('A', 'غائب', upper === 'A', 'var(--err)', 'kSym', 'data-s="A"') +
+    key('L', 'متأخر', upper.indexOf('L') >= 0, 'var(--warn)', 'kLate') +
+    key('H', 'واجب', upper.indexOf('H') >= 0, 'var(--secondary)', 'kFlag', 'data-f="H"') + '</div>' +
+    '<div class="kp-row">' +
+    key('S', 'طُرد', upper.indexOf('S') >= 0, 'var(--blue)', 'kFlag', 'data-f="S"') +
+    key('M', 'مريض', upper.indexOf('M') >= 0, 'var(--blue)', 'kFlag', 'data-f="M"') +
+    key('-', 'غير معني', upper === '-', 'var(--outline)', 'kSym', 'data-s="-"') +
+    key('X', 'بدون بيانات', upper === 'X', 'var(--outline)', 'kSym', 'data-s="X"') + '</div>' +
+    (nums ? '<div class="kp-label">النقطة من 1 إلى 20</div><div class="kp-nums">' + Array.from({ length: 20 }, (_, i) => i + 1).map(n =>
+      '<button class="knum ' + (cur === String(n) ? 'on' : '') + '" data-act="kNum" data-n="' + n + '">' + n + '</button>').join('') + '</div>' : '') +
+    '<div class="row kp-nav"><button class="btn alt small-btn" data-act="kClear">' + ico('backspace') + 'مسح</button>' +
+    '<button class="btn alt small-btn" data-act="kPrev" ' + (S.att.kIdx === 0 ? 'disabled' : '') + '>' + ico('arrow_forward') + 'السابق</button>' +
+    '<button class="btn small-btn" data-act="kNext">التالي' + ico('arrow_back') + '</button></div></section>';
+}
+
 function viewAttendance() {
   const data = S.data['as:' + S.center];
   const list = assignmentsOf();
-  const types = (data && data.lessonTypes) || [];
   const a = S.att.assignment;
   let h = banner('how_to_reg', 'حصة اليوم', 'الحضور والغياب والنقاط');
   if (!data) return h + skel();
@@ -359,100 +663,64 @@ function viewAttendance() {
     ? '<div class="chips">' + list.map((x, i) => '<button class="chip ' + (a && a.level === x.level && a.subject === x.subject ? 'on' : '') + '" data-act="selAssign" data-i="' + i + '">' + esc(x.level) + ' • ' + esc(x.subject) + '</button>').join('') + '</div>'
     : '<div class="muted">لا توجد مستويات مسندة إليك في هذا المركز.</div>');
   if (!a) return h;
+  if (S.att.loading) return h + skel() + skel();
   if (S.att.groups.length) {
     h += card('groups', '2. المجموعة (اختياري)', '<div class="chips">' +
-      '<button class="chip ' + (!S.att.group ? 'on' : '') + '" data-act="selGroup" data-i="-1">كل التلاميذ</button>' +
-      S.att.groups.map((g, i) => '<button class="chip ' + (S.att.group && S.att.group.name === g.name ? 'on' : '') + '" data-act="selGroup" data-i="' + i + '">' + esc(g.name) + (S.att.done.indexOf(g.number) >= 0 ? ' ✓ مسجّلة' : '') + '</button>').join('') + '</div>', 'b');
+      '<button class="chip ' + (!S.att.selected ? 'on' : '') + '" data-act="selGroup" data-n="">كل التلاميذ</button>' +
+      S.att.groups.slice().sort((x, y) => x.number - y.number).map(g => '<button class="chip ' + (S.att.selected === g.name ? 'on' : '') + '" data-act="selGroup" data-n="' + esc(g.name) + '">' + esc(g.name) + (S.att.done.indexOf(g.number) >= 0 ? ' ✓ مسجّلة' : '') + '</button>').join('') + '</div>', 'b');
   }
-  h += card('info', '3. معلومات الحصة',
-    '<div class="field" style="gap:12px">' +
-    '<div class="row"><div class="grow field"><label>البداية</label><input class="input" type="time" data-field="start" value="' + esc(S.att.start) + '"></div>' +
-    '<div class="grow field"><label>النهاية</label><input class="input" type="time" data-field="end" value="' + esc(S.att.end) + '"></div></div>' +
-    '<div class="field"><label>نوع الحصة</label><div class="chips">' + types.map(t => '<button class="chip ' + (S.att.type === t ? 'on' : '') + '" data-act="selType" data-t="' + esc(t) + '">' + esc(t) + '</button>').join('') + '</div></div>' +
-    exitSlots().map(s => '<div class="field"><label>' + esc(s.label) + '</label><input class="input" type="time" data-exit="' + s.n + '" value="' + esc(S.att.exits[s.n] || '') + '"></div>').join('') +
-    '<div class="hint">إذا تُرك وقت الخروج فارغاً يُستعمل وقت نهاية الحصة.</div></div>', 'b');
-  const flagged = S.att.students.filter(s => S.att.flags[s.row]);
-  if (flagged.length) {
-    h += '<div class="notice warn"><div class="row">' + ico('warning') + '<b>' + flagged.length + ' تلميذ يجب إرساله إلى الإدارة في أقرب وقت للتبرير</b></div>' +
-      flagged.map(s => '<div style="margin-top:8px"><b>' + esc(s.name) + '</b><div class="flagtxt">' + esc(S.att.flags[s.row].reasons.join(' • ')) + '</div></div>').join('') + '</div>';
-  }
-  h += '<div class="row"><div class="grow sect">4. التلاميذ (' + S.att.students.length + ')</div>' +
-    '<button class="btn small-btn alt" data-act="fillDash">الفارغ = -</button></div>';
-  h += '<details class="card"><summary style="font-weight:800;cursor:pointer">دليل الرموز</summary><div style="margin-top:10px">' +
-    legendLine('15', 'var(--primary)', 'النقطة', 'من 0 إلى 20 — P تعني «حاضر»') + legendLine('A', 'var(--err)', 'غائب', 'A') +
-    legendLine('L', 'var(--warn)', 'متأخر', 'L + النقطة + (الدقائق) — مثال: L11(2') + legendLine('S', 'var(--primary)', 'طُرد من الحصة', 'S أو S12') +
-    legendLine('M', 'var(--primary)', 'غادر مريضاً', 'M أو M10') + legendLine('H', 'var(--secondary)', 'بدون واجب', 'H11') +
-    legendLine('-', 'var(--outline)', 'غير معني', 'الخانة الفارغة تُرسل «-»') +
-    '<div class="small" style="margin-top:6px">يمكن الجمع بين الرموز: HM ، HL8 ، HL11(5</div></div></details>';
-  h += '<div class="tiles4" id="summary">' + summaryHtml() + '</div>';
-  h += S.att.students.map((s, i) => studentRow(s, i)).join('');
-  h += '<button class="btn" data-act="save" ' + (S.att.busy ? 'disabled' : '') + '>' + (S.att.busy ? '<span class="spin"></span>' : ico('send') + ' حفظ الحصة') + '</button>' +
-    '<div class="hint center">إعادة الإرسال في نفس اليوم تُعدّل نفس الحصة. ترك الخانة فارغة يعني «-».</div>';
+  const blocks = attBlocks(true);
+  h += blocksCard(blocks);
+  h += '<div class="chips modes"><button class="chip ' + (!S.att.keypad ? 'on' : '') + '" data-act="setKeypad" data-v="0">' + ico('list') + ' قائمة التلاميذ</button>' +
+    '<button class="chip ' + (S.att.keypad ? 'on' : '') + '" data-act="setKeypad" data-v="1">' + ico('dialpad') + ' لوحة الرموز (تالي)</button></div>';
+  h += S.att.keypad ? keypadPanel() : listPanel(blocks);
+  h += '<div class="stats-row" id="summary">' + summaryHtml() + '</div>';
+  h += attLegend();
+  h += '<button class="btn" data-act="saveAtt" ' + (S.att.busy ? 'disabled' : '') + '>' + (S.att.busy ? '<span class="spin"></span>' : ico('send') + ' حفظ الحصة') + '</button>' +
+    '<p class="hint center">كل مجموعة تُرسل كأنها حصة مستقلة. التلميذ الذي لم يأخذ رمزاً يُسجَّل «X».</p>';
   return h;
 }
-function legendLine(k, color, title, rule) {
-  return '<div class="legend-line"><div class="k" style="background:color-mix(in srgb,' + color + ' 14%,transparent);color:' + color + '">' + esc(k) + '</div>' +
-    '<div class="grow"><b>' + esc(title) + '</b><div class="small">' + esc(rule) + '</div></div></div>';
-}
-function studentRow(s, i) {
-  const code = S.att.codes[s.row] || '';
-  return '<div class="srow ' + (S.att.flags[s.row] ? 'flag' : '') + '" data-row="' + s.row + '">' + rowInner(s, i, code) + '</div>';
-}
-function rowInner(s, i, code) {
-  const flag = S.att.flags[s.row];
-  const hint = flag ? '<div class="flagtxt">⚠ للإدارة في أقرب وقت: ' + esc(flag.reasons.join(' • ')) + '</div>' : (describe(code) ? '<div class="hint">' + esc(describe(code)) + '</div>' : '');
-  return '<div class="top"><span class="idx">' + (i + 1) + '</span><div class="grow"><b>' + esc(s.name) + '</b>' + hint + '</div>' +
-    '<input class="code" data-code="' + s.row + '" value="' + esc(code) + '" autocapitalize="characters" placeholder="-"></div>' +
-    '<div class="quick">' + quickButtons(s.row) + '</div>';
-}
-function quickButtons(row) {
-  const code = (S.att.codes[row] || '').toUpperCase();
-  return ['A', 'L', 'H', 'S', 'M', '-'].map(f => {
-    const on = f === 'A' || f === '-' ? code === f : code.includes(f);
-    return '<button class="qb ' + f + ' ' + (on ? 'on' : '') + '" data-act="quick" data-row="' + row + '" data-f="' + f + '">' + f + '</button>';
-  }).join('');
-}
-function paintRow(row) {
-  const el = document.querySelector('.srow[data-row="' + row + '"]');
-  if (!el) return;
-  const s = S.att.students.find(x => String(x.row) === String(row));
-  const idx = S.att.students.indexOf(s) + 1;
-  el.innerHTML = rowInner(s, idx - 1, S.att.codes[row] || '');
-}
-function summaryHtml() {
-  const counts = { present: 0, absent: 0, late: 0, other: 0, none: 0 };
-  S.att.students.forEach(s => { counts[categoryOf(S.att.codes[s.row])]++; });
-  return [['present', 'حاضر', 'var(--ok)'], ['absent', 'غائب', 'var(--err)'], ['late', 'متأخر', 'var(--warn)'], ['other', 'أخرى', 'var(--blue)'], ['none', 'فارغ / -', 'var(--muted)']]
-    .map(x => '<div class="stat" style="color:' + x[2] + '"><b>' + counts[x[0]] + '</b><span>' + x[1] + '</span></div>').join('');
-}
-function refreshSummary() {
-  const el = document.getElementById('summary');
-  if (el) el.innerHTML = summaryHtml();
-}
-async function loadStudents() {
+
+async function submitAtt() {
   const a = S.att.assignment;
-  const r = await api('students', { center: S.center, level: a.level, subject: a.subject, group: S.att.group ? S.att.group.name : null });
-  S.att.students = r.students;
-  S.att.flags = r.flags;
-  S.att.groups = r.groups;
-  S.att.done = r.doneGroups;
-}
-async function selectAssign(a, lesson) {
-  if (!a) return toast('هذه الحصة ليست من مستوياتك في هذا المركز.');
-  S.att = freshAtt();
-  S.att.assignment = a;
-  paint();
-  try { await loadStudents(); } catch (e) { toast(e.message); }
-  const tt = S.data.tt ? S.data.tt.lessons.filter(l => l.center === S.center && l.date === todayKey() && norm(l.level) === norm(a.level) && norm(l.subject) === norm(a.subject)) : [];
-  const l = lesson || tt[0];
-  if (l) {
-    S.att.start = l.start || ''; S.att.end = l.end || ''; if (l.type) S.att.type = l.type;
-    if (l.group) {
-      const g = S.att.groups.find(x => norm(x.name) === norm(l.group));
-      if (g) { S.att.group = g; await loadStudents(); }
+  if (!a || S.att.busy) return;
+  const problem = attNumberProblem();
+  if (problem) return toast(problem);
+  const blocks = attBlocks(true).filter(b => b.students.some(s => (S.att.codes[s.row] || '').trim() !== ''));
+  if (!blocks.length) return toast('أدخل رمزاً واحداً على الأقل قبل الحفظ.');
+  const plan = [];
+  const bad = [];
+  for (const b of blocks) {
+    const grades = {};
+    for (const s of b.students) {
+      // a blank input stays '': the server writes X only where the sheet cell is empty
+      const raw = (S.att.codes[s.row] || '').trim().toUpperCase();
+      if (!validCode(raw)) bad.push(s.name);
+      grades[s.row] = raw;
     }
+    const e = entry(b.label);
+    const exit = (e.exit || '').trim() || (e.end || '').trim();
+    if (!timeOk((e.start || '').trim())) return toast('أدخل وقت بداية «' + b.label + '» (HH:mm).');
+    if (!e.type) return toast('اختر نوع الحصة لـ «' + b.label + '».');
+    if (!timeOk(exit)) return toast('أدخل وقت خروج «' + b.label + '» (أو وقت النهاية).');
+    plan.push({ b: b, grades: grades, start: e.start.trim(), type: e.type, exit: exit });
   }
-  if (Object.keys(S.att.flags).length) S.att.flagList = Object.values(S.att.flags);
+  if (bad.length) return toast('رموز غير صالحة: ' + bad.slice(0, 3).join('، ') + '. التأخر يُكتب هكذا: L(4) أو L12(4).');
+  S.att.busy = true; paint();
+  try {
+    for (const p of plan.sort((x, y) => x.b.number - y.b.number)) {
+      const exits = {};
+      exits[p.b.number] = p.exit;
+      await api('save', { center: S.center, level: a.level, subject: a.subject, group: p.b.group ? p.b.group.name : null,
+        date: todayKey(), start: p.start, type: p.type, exits: exits, grades: p.grades });
+      p.b.students.forEach(s => { delete S.att.codes[s.row]; });
+      saveDraft();
+    }
+    toast('تم حفظ الحصة');
+    S.data.tt = null; localStorage.removeItem('tg.c.tt');
+    await reloadStudents();
+  } catch (e) { toast(e.message); saveDraft(); }
+  S.att.busy = false;
   paint();
 }
 
@@ -477,7 +745,7 @@ function viewArchive() {
     if (byName.length) students = byName;
     else shown = cols.filter(c => norm(c.header + ' ' + c.subject + ' ' + c.type).includes(q));
   }
-  h += '<div class="card"><div class="field" style="gap:12px">' +
+  h += '<section class="card"><div class="field" style="gap:12px">' +
     '<div class="field"><label>الحصص</label><div class="scrollchips">' +
     '<button class="chip ' + (a.mode === 'all' ? 'on' : '') + '" data-act="archMode" data-v="all">كل الحصص</button>' +
     '<button class="chip ' + (a.mode === 'mine' ? 'on' : '') + '" data-act="archMode" data-v="mine">حصصي</button></div></div>' +
@@ -488,7 +756,7 @@ function viewArchive() {
     '<button class="chip ' + (!a.group ? 'on' : '') + '" data-act="archGroup" data-v="">كل التلاميذ</button>' +
     d.groups.map(g => '<button class="chip ' + (a.group === g.name ? 'on' : '') + '" data-act="archGroup" data-v="' + esc(g.name) + '">' + esc(g.name) + '</button>').join('') + '</div></div>' +
     '<input class="input" data-field="archQ" placeholder="ابحث باسم التلميذ أو بتاريخ الحصة أو المادة" value="' + esc(a.q) + '">' +
-    '</div></div>';
+    '</div></section>';
   h += '<div class="row small"><span class="pill soft">' + shown.length + ' حصة</span><span class="pill soft">' + students.length + ' تلميذ</span></div>';
   if (!shown.length || !students.length) return h + '<div class="card muted">لا توجد نتائج.</div>';
   h += '<div class="tablewrap"><table class="grid"><thead><tr><th class="nm">التلميذ</th>' + (d.points ? '<th>النقاط</th>' : '') +
@@ -499,7 +767,7 @@ function viewArchive() {
   return h;
 }
 
-// ============================================================ notes (new note)
+// ============================================================ notes
 function viewNotes() {
   const n = S.notes;
   let h = banner('sticky_note_2', 'ملاحظاتي', 'ملاحظات حول التلاميذ');
@@ -512,7 +780,7 @@ function viewNotes() {
   return h + '<button class="btn" data-act="notesSaveNew">' + ico('save') + ' حفظ الملاحظات</button>';
 }
 
-// ============================================================ all notes (read; own notes editable)
+// ============================================================ all notes
 function viewAllNotes() {
   const n = S.all;
   let h = banner('forum', 'ملاحظات الأساتذة', 'كل ملاحظات تلاميذك');
@@ -524,15 +792,15 @@ function viewAllNotes() {
   if (!cols.length) return h + '<div class="card muted">لا توجد ملاحظات في هذا المستوى.</div>';
   return h + cols.map(c => {
     const editing = n.edit === c.index;
-    const head = '<div class="row"><b class="grow">' + esc(c.month || '') + ' • ' + esc(c.subject) + '</b>' +
-      (c.owned ? '<button class="btn small-btn alt" data-act="allEdit" data-c="' + c.index + '">' + (editing ? 'إلغاء' : 'تعديل') + '</button>' : '') + '</div>' +
+    const head = '<header class="card-head"><b class="grow">' + esc(c.month || '') + ' • ' + esc(c.subject) + '</b>' +
+      (c.owned ? '<button class="btn small-btn alt" data-act="allEdit" data-c="' + c.index + '">' + (editing ? 'إلغاء' : 'تعديل') + '</button>' : '') + '</header>' +
       '<div class="small">' + (c.author ? 'الأستاذ: ' + esc(c.author) : '') + '</div>';
     const body = editing
       ? n.data.students.map(s => '<div class="field" style="margin-top:8px"><label>' + esc(s.name) + '</label><textarea class="input" data-note="' + s.row + '">' + esc(n.draft[s.row] || '') + '</textarea></div>').join('') +
         '<button class="btn" style="margin-top:10px" data-act="allSave" data-c="' + c.index + '">حفظ التعديل</button>'
-      : n.data.students.filter(s => c.codes[s.row]).map(s => '<div style="border-top:1px solid var(--line);padding:8px 0"><b>' + esc(s.name) + '</b><div style="margin-top:4px;line-height:1.6">' + esc(c.codes[s.row]) + '</div></div>').join('') ||
+      : n.data.students.filter(s => c.codes[s.row]).map(s => '<div class="note-line"><b>' + esc(s.name) + '</b><div>' + esc(c.codes[s.row]) + '</div></div>').join('') ||
         '<div class="small" style="margin-top:8px">لا توجد ملاحظات مكتوبة.</div>';
-    return '<div class="card">' + head + body + '</div>';
+    return '<section class="card">' + head + body + '</section>';
   }).join('');
 }
 
@@ -542,9 +810,11 @@ function viewQr() {
   h += clockCard(S.data['qr:' + S.center]);
   h += card('qr_code_scanner', 'تسجيل الدخول أو الخروج',
     '<div class="field"><label>رمز المركز (QR)</label><input class="input" data-k="qrCode" value="' + esc(S.form.qrCode || '') + '" autocapitalize="characters" placeholder="اكتب الرمز الموجود عند المدخل"></div>' +
-    '<button class="btn alt" style="margin-top:12px" data-act="qrCamera">' + ico('photo_camera') + ' مسح الرمز بالكاميرا</button>' +
+    '<button class="btn alt" style="margin-top:12px" data-act="qrCamera">' + ico('qr_code_scanner') + ' مسح الرمز بالكاميرا</button>' +
+    '<button class="btn alt" style="margin-top:10px" data-act="qrPhoto">' + ico('photo_camera') + ' التقاط صورة للرمز</button>' +
+    '<input type="file" id="qrPhotoInput" accept="image/*" capture="environment" style="position:absolute;width:1px;height:1px;opacity:0;pointer-events:none">' +
     '<button class="btn" style="margin-top:10px" data-act="qrSubmit">تسجيل</button>' +
-    '<div class="hint" style="margin-top:8px">المسح بالكاميرا يعمل في المتصفحات التي تدعم قارئ الرموز. وإلا اكتب الرمز يدوياً.</div>');
+    '<p class="hint" style="margin-top:8px">إذا لم تفتح الكاميرا داخل التطبيق، اضغط «التقاط صورة للرمز» وصوّر الرمز بكاميرا الهاتف. لا حاجة لاتصال بالكاميرا من الصفحة في هذه الحالة.</p>');
   return h;
 }
 
@@ -564,18 +834,18 @@ function viewComplaints() {
       '<button class="btn" style="margin-top:12px" data-act="sendComp">' + ico('send') + ' إرسال الشكاية</button>');
 }
 function viewTrack() {
-  let h = banner('timeline', 'متابعة طلباتي', 'حالة طلباتك وردود الإدارة');
+  const h = banner('timeline', 'متابعة طلباتي', 'حالة طلباتك وردود الإدارة');
   const t = S.data['track:' + S.center];
   if (!t) return h + skel();
   const items = [].concat(t.requests.map(x => Object.assign({ kind: 'طلب' }, x)), t.complaints.map(x => Object.assign({ kind: 'شكاية' }, x)));
   if (!items.length) return h + '<div class="card muted">لا توجد طلبات أو شكايات بعد.</div>';
-  return h + items.map(x => '<div class="card"><div class="row"><b class="grow">' + esc(x.kind) + ': ' + esc(x.title) + '</b><span class="pill soft">' + esc(x.status || '—') + '</span></div>' +
+  return h + items.map(x => '<section class="card"><header class="card-head"><b class="grow">' + esc(x.kind) + ': ' + esc(x.title) + '</b><span class="pill soft">' + esc(x.status || '—') + '</span></header>' +
     '<div class="small">' + esc(x.date) + '</div>' + (x.details ? '<div style="margin-top:6px;line-height:1.6">' + esc(x.details) + '</div>' : '') +
-    (x.reply ? '<div class="notice" style="margin-top:8px"><b>رد الإدارة:</b> ' + esc(x.reply) + '</div>' : '') + '</div>').join('');
+    (x.reply ? '<div class="notice" style="margin-top:8px"><b>رد الإدارة:</b> ' + esc(x.reply) + '</div>' : '') + '</section>').join('');
 }
 function viewLibrary() {
   const o = S.data['lib:' + S.center];
-  let h = banner('print', 'طباعة الدروس', 'عدد النسخ للإدارة');
+  const h = banner('print', 'طباعة الدروس', 'عدد النسخ للإدارة');
   if (!o) return h + skel();
   return h + card('print', 'تقرير طباعة الدروس',
     '<div class="field"><label>نوع الورق</label><input class="input" list="dl-types" data-k="libType" value="' + esc(S.form.libType || '') + '"><datalist id="dl-types">' + o.types.map(t => '<option value="' + esc(t) + '">').join('') + '</datalist></div>' +
@@ -587,51 +857,51 @@ function viewLibrary() {
 
 // ============================================================ notifications, statistics
 function viewNotifications() {
-  let h = banner('notifications', 'الإشعارات', 'رسائل الإدارة');
+  const h = banner('notifications', 'الإشعارات', 'رسائل الإدارة');
   const r = S.data['ads:' + S.center];
   if (!r) return h + skel();
   if (!r.messages.length) return h + '<div class="card muted">لا توجد رسائل من الإدارة.</div>';
-  return h + r.messages.map((m, i) => '<div class="card"><div class="small">' + (m.broadcast ? 'إلى جميع الأساتذة' : 'موجّهة إليك') + (m.confirmed ? ' • ✓ تم التأكيد' : '') + '</div>' +
-    '<div style="margin:8px 0;font-size:15px;line-height:1.7">' + esc(m.text) + '</div>' +
+  return h + r.messages.map((m, i) => '<section class="card"><div class="small">' + (m.broadcast ? 'إلى جميع الأساتذة' : 'موجّهة إليك') + (m.confirmed ? ' • ✓ تم التأكيد' : '') + '</div>' +
+    '<div class="msg-text">' + esc(m.text) + '</div>' +
     (m.needsAnswer
       ? (m.answer ? '<div class="notice" style="margin-bottom:8px"><b>ردّك:</b> ' + esc(m.answer) + '</div>' : '') +
         '<textarea class="input" data-ans="' + m.row + '" placeholder="اكتب ردّك">' + esc(S.ans[m.row] || '') + '</textarea>' +
         '<button class="btn" style="margin-top:8px" data-act="ansMsg" data-i="' + i + '">إرسال الرد</button>'
-      : (m.confirmed ? '' : '<button class="btn alt" style="margin-top:8px" data-act="ansMsg" data-i="' + i + '">تأكيد الاستلام</button>')) + '</div>').join('');
+      : (m.confirmed ? '' : '<button class="btn alt" style="margin-top:8px" data-act="ansMsg" data-i="' + i + '">تأكيد الاستلام</button>')) + '</section>').join('');
 }
 function viewStats() {
-  let h = banner('bar_chart', 'إحصائياتي', CENTERS[S.center].nameAr);
+  const h = banner('bar_chart', 'إحصائياتي', CENTERS[S.center].nameAr);
   const s = S.data['stats:' + S.center];
   if (!s) return h + skel();
   const a = s.arrivals, tot = a.early + a.onTime + a.late;
   const pct = n => (tot ? Math.round(n * 100 / tot) : 0);
-  h += card('schedule', 'الوصول إلى الحصة', tot
-    ? '<div class="tiles4" style="grid-template-columns:repeat(3,1fr)"><div class="stat"><b>' + a.early + '</b><span>قبل الوقت</span></div><div class="stat"><b>' + a.onTime + '</b><span>في الوقت</span></div><div class="stat"><b>' + a.late + '</b><span>متأخر</span></div></div>' +
+  let out = h + card('schedule', 'الوصول إلى الحصة', tot
+    ? '<div class="stats-row"><div class="stat"><b>' + a.early + '</b><span>قبل الوقت</span></div><div class="stat"><b>' + a.onTime + '</b><span>في الوقت</span></div><div class="stat"><b>' + a.late + '</b><span>متأخر</span></div></div>' +
       '<div class="small" style="margin-top:8px">قبل الوقت ' + pct(a.early) + '٪ • في الوقت ' + pct(a.onTime) + '٪ • متأخر ' + pct(a.late) + '٪</div>'
     : '<div class="muted">لا توجد بيانات بعد.</div>');
-  h += card('how_to_reg', 'الحصص المسجّلة', s.lessonRows.length
-    ? s.lessonRows.map(r => '<div style="border-top:1px solid var(--line);padding:8px 0"><b>' + esc(r.level) + '</b><div class="small">' + Object.keys(r.counts).map(t => esc(t) + ': ' + r.counts[t]).join(' • ') + '</div></div>').join('')
+  out += card('how_to_reg', 'الحصص المسجّلة', s.lessonRows.length
+    ? s.lessonRows.map(r => '<div class="note-line"><b>' + esc(r.level) + '</b><div class="small">' + Object.keys(r.counts).map(t => esc(t) + ': ' + r.counts[t]).join(' • ') + '</div></div>').join('')
     : '<div class="muted">لا توجد حصص مسجّلة بعد.</div>', 'b');
-  h += card('groups', 'التلاميذ', s.students.map(x => '<div class="row" style="border-top:1px solid var(--line);padding:8px 0"><div class="grow"><b>' + esc(x.level) + '</b><div class="small">' + esc(x.subject) + '</div></div><span class="pill soft">' + x.students + ' تلميذ</span></div>').join(''));
+  out += card('groups', 'التلاميذ', s.students.map(x => '<div class="row note-line"><div class="grow"><b>' + esc(x.level) + '</b><div class="small">' + esc(x.subject) + '</div></div><span class="pill soft">' + x.students + ' تلميذ</span></div>').join(''));
   const rq = Object.keys(s.requests);
-  h += card('campaign', 'الطلبات والشكايات', '<div class="small">' + (rq.length ? rq.map(k => esc(k) + ': ' + s.requests[k]).join(' • ') : 'لا توجد طلبات') + '</div>' +
+  out += card('campaign', 'الطلبات والشكايات', '<div class="small">' + (rq.length ? rq.map(k => esc(k) + ': ' + s.requests[k]).join(' • ') : 'لا توجد طلبات') + '</div>' +
     '<div class="small" style="margin-top:6px">الشكايات: ' + s.complaints + ' (أُجيب على ' + s.complaintsAnswered + ')</div>', 'b');
-  h += card('forum', 'الإدارة', '<div class="small">رسائل الإدارة: ' + s.adminMessages + ' • الردود المرسلة: ' + s.answersSent + ' • الملاحظات المكتوبة: ' + s.notesWritten + '</div>');
-  return h;
+  out += card('forum', 'الإدارة', '<div class="small">رسائل الإدارة: ' + s.adminMessages + ' • الردود المرسلة: ' + s.answersSent + ' • الملاحظات المكتوبة: ' + s.notesWritten + '</div>');
+  return out;
 }
 
 // ============================================================ how to use, settings
 function viewHowTo() {
   return banner('menu_book', 'كيف تستعمل التطبيق', 'دليل مبسط خطوة بخطوة') +
-    HOWTO.map((sec, i) => '<div class="card"><div class="row" style="margin-bottom:8px"><div class="iconTile ' + (i % 2 ? 'b' : 'a') + '">' + ico(sec.i) + '</div><b>' + (i + 1) + '. ' + esc(sec.t) + '</b></div>' +
-      sec.s.map(x => '<div class="row" style="align-items:flex-start;margin-top:6px"><span style="width:7px;height:7px;border-radius:50%;background:var(--secondary);margin-top:8px;flex:0 0 auto"></span><span style="line-height:1.7">' + esc(x) + '</span></div>').join('') + '</div>').join('');
+    HOWTO.map((sec, i) => '<section class="card"><header class="card-head"><div class="iconTile ' + (i % 2 ? 'b' : 'a') + '">' + ico(sec.i) + '</div><b>' + (i + 1) + '. ' + esc(sec.t) + '</b></header>' +
+      sec.s.map(x => '<div class="bullet"><span class="dot-y"></span><span>' + esc(x) + '</span></div>').join('') + '</section>').join('');
 }
 function viewSettings() {
   const opt = (v, l) => '<button class="chip ' + (S.theme === v ? 'on' : '') + '" data-act="theme" data-v="' + v + '">' + l + '</button>';
   return banner('settings', 'الإعدادات', 'المظهر وتحديث البيانات') +
     card('settings', 'المظهر', '<div class="chips">' + opt('system', 'حسب الجهاز') + opt('light', 'فاتح') + opt('dark', 'داكن') + '</div>') +
     card('refresh', 'البيانات', '<div class="muted">يحمّل من جديد الحصص والأرشيف والطلبات والإحصائيات.</div><button class="btn" style="margin-top:10px" data-act="refresh">' + ico('refresh') + ' تحديث البيانات</button>') +
-    card('info', 'التطبيق', '<div class="row"><span class="grow">الإصدار</span><b>' + VERSION + '</b></div><div class="row" style="margin-top:6px"><span class="grow">نسخة</span><b>الويب (iPhone)</b></div>') +
+    card('info', 'التطبيق', '<div class="row"><span class="grow">الإصدار</span><b>' + VERSION + '</b></div><div class="row" style="margin-top:6px"><span class="grow">النسخة</span><b>الويب (iPhone)</b></div>') +
     '<button class="btn danger" style="margin-top:4px" data-act="logout">' + ico('logout') + ' تسجيل الخروج</button>';
 }
 
@@ -674,55 +944,46 @@ const actions = {
     await selectAssign(a, l);
   },
   selAssign: async d => { await selectAssign(assignmentsOf()[+d.i], null); },
-  selGroup: async d => {
-    S.att.group = +d.i < 0 ? null : S.att.groups[+d.i];
-    S.att.codes = {}; S.att.exits = {};
-    try { await loadStudents(); } catch (e) { toast(e.message); }
-    paint();
-  },
-  selType: d => { S.att.type = d.t; paint(); },
+  selGroup: d => { S.att.selected = d.n || null; paint(); },
+  attType: d => { entry(d.l).type = d.t; saveDraft(); paint(); },
+  setKeypad: d => { S.att.keypad = d.v === '1'; S.att.kIdx = 0; paint(); },
   quick: d => {
     const row = d.row, f = d.f;
     const cur = (S.att.codes[row] || '').toUpperCase();
+    if (f === 'L' && cur.indexOf('L') < 0) {
+      // L needs its minutes: the timer asks for them first
+      S.att.lateRow = row; S.att.lateOpen = true; S.att.lateMinutes = '';
+      paint();
+      return;
+    }
     let next;
-    if (f === 'A' || f === '-') next = cur === f ? '' : f;
-    else next = cur.includes(f) ? cur.replace(f, '') : f + cur.replace(/^A|^-/, '');
+    if (f === 'A' || f === '-' || f === 'X') next = cur === f ? '' : f;
+    else next = cur.includes(f) ? cur.replace(f, '') : f + cur.replace(/^A|^-|^X/, '');
     S.att.codes[row] = next;
+    saveDraft();
     paintRow(row);
     refreshSummary();
   },
-  fillDash: () => { S.att.students.forEach(s => { if (!S.att.codes[s.row]) S.att.codes[s.row] = '-'; }); paint(); },
-  save: async () => {
-    if (S.att.busy) return;
-    const a = S.att.assignment;
-    if (!a) return toast('اختر المستوى والمادة.');
-    const grades = {}, bad = [];
-    S.att.students.forEach(s => {
-      const raw = (S.att.codes[s.row] || '').trim().toUpperCase();
-      if (!validCode(raw)) bad.push(s.name);
-      grades[s.row] = raw === '' ? '-' : raw;
-    });
-    if (bad.length) return toast('رموز غير صالحة: ' + bad.slice(0, 3).join('، '));
-    if (!timeOk(S.att.start)) return toast('أدخل وقت بداية الحصة.');
-    if (!S.att.type) return toast('اختر نوع الحصة.');
-    const exits = {};
-    for (const slot of exitSlots()) {
-      const v = (S.att.exits[slot.n] || '').trim() || S.att.end;
-      if (!timeOk(v)) return toast('أدخل وقت الخروج لكل مجموعة (أو وقت نهاية الحصة).');
-      exits[slot.n] = v;
-    }
-    S.att.busy = true; paint();
-    try {
-      const r = await api('save', { center: S.center, level: a.level, subject: a.subject, group: S.att.group ? S.att.group.name : null,
-        date: todayKey(), start: S.att.start, type: S.att.type, exits: exits, grades: grades });
-      toast(r.overwritten ? 'تم تحديث حصة اليوم' : 'تم حفظ الحصة');
-      S.data.tt = null; localStorage.removeItem('tg.c.tt');
-      S.att.codes = {};
-      await loadStudents();
-    } catch (e) { toast(e.message); }
-    S.att.busy = false;
+  kSym: d => { setCur(d.s); paint(); },
+  kFlag: d => { keypadFlag(d.f); paint(); },
+  kNum: d => { keypadNumber(+d.n); paint(); },
+  kLate: () => { S.att.lateOpen = true; S.att.lateMinutes = ''; paint(); },
+  lateQuick: d => { S.att.lateMinutes = d.m; paint(); },
+  lateOk: () => {
+    const m = (S.att.lateMinutes || '').replace(/\D/g, '');
+    if (!m) return toast('أدخل عدد الدقائق.');
+    if (S.att.lateRow !== null && S.att.lateRow !== undefined) setLate(S.att.lateRow, m);
+    else keypadLate(m);
+    S.att.lateRow = null;
+    S.att.lateOpen = false;
     paint();
   },
+  lateCancel: (d, el, ev) => { if (ev && ev.target !== el) return; S.att.lateOpen = false; S.att.lateRow = null; paint(); },
+  kClear: () => { setCur(''); paint(); },
+  kNext: () => { if (S.att.kIdx < attOrder().length - 1) S.att.kIdx++; paint(); },
+  kPrev: () => { if (S.att.kIdx > 0) S.att.kIdx--; paint(); },
+  fillX: () => { attOrder().forEach(s => { if (!S.att.codes[s.row]) S.att.codes[s.row] = 'X'; }); saveDraft(); paint(); },
+  saveAtt: () => submitAtt(),
   archLevel: async d => {
     S.arch.level = d.l; S.arch.data = null; S.arch.group = ''; S.arch.month = ''; paint();
     try { S.arch.data = await swr('ar:' + S.center + ':' + d.l, () => api('archive', { center: S.center, level: d.l }), 300000); }
@@ -791,6 +1052,7 @@ const actions = {
     } catch (e) { toast(e.message); }
   },
   qrCamera: () => openCamera(),
+  qrPhoto: () => { const input = document.getElementById('qrPhotoInput'); if (input) input.click(); },
   qrCameraStop: () => closeCamera(),
   reqType: d => { S.form.reqType = d.v; paint(); },
   sendReq: async () => {
@@ -834,6 +1096,7 @@ const actions = {
   },
 };
 
+// ============================================================ events
 document.addEventListener('click', async (e) => {
   const el = e.target.closest('[data-act]');
   if (!el) return;
@@ -849,11 +1112,16 @@ document.addEventListener('input', (e) => {
   if (t.dataset.code) {
     S.att.codes[t.dataset.code] = t.value.toUpperCase();
     t.value = S.att.codes[t.dataset.code];
+    saveDraft();
     paintRow(t.dataset.code);
     refreshSummary();
-  } else if (t.dataset.field === 'start' || t.dataset.field === 'end') S.att[t.dataset.field] = t.value;
-  else if (t.dataset.exit) S.att.exits[t.dataset.exit] = t.value;
-  else if (t.dataset.k) S.form[t.dataset.k] = t.value;
+  } else if (t.dataset.entry) {
+    const parts = t.dataset.entry.split('|');
+    entry(parts[0])[parts[1]] = t.value;
+    saveDraft();
+  } else if (t.dataset.late !== undefined) {
+    S.att.lateMinutes = t.value.replace(/\D/g, '').slice(0, 3);
+  } else if (t.dataset.k) S.form[t.dataset.k] = t.value;
   else if (t.dataset.note) (S.dest === 'allnotes' ? S.all.draft : S.notes.draft)[t.dataset.note] = t.value;
   else if (t.dataset.ans) S.ans[t.dataset.ans] = t.value;
   else if (t.dataset.field === 'archQ') {
@@ -865,6 +1133,13 @@ document.addEventListener('input', (e) => {
   }
 });
 document.addEventListener('focusout', () => { if (S.pending) setTimeout(() => { if (S.pending) paint(); }, 150); });
+document.addEventListener('change', (e) => {
+  if (e.target && e.target.id === 'qrPhotoInput' && e.target.files && e.target.files[0]) {
+    const file = e.target.files[0];
+    e.target.value = '';           // allows choosing the same photo again
+    scanPhoto(file);
+  }
+});
 
 document.addEventListener('submit', async (e) => {
   if (e.target.dataset.form !== 'login') return;
@@ -881,7 +1156,7 @@ document.addEventListener('submit', async (e) => {
     else if (!(S.center && r.teacher.centers.indexOf(S.center) >= 0)) S.center = null;
     save('tg.center', S.center);
     S.dest = 'home';
-    if (S.center) await actions.go({ d: 'home' }); else paint();
+    if (S.center) { await actions.go({ d: 'home' }); prefetchAll(); } else paint();
   } catch (err) {
     toast(err.message);
     btn.disabled = false; btn.textContent = 'تسجيل الدخول';
@@ -891,45 +1166,136 @@ document.addEventListener('submit', async (e) => {
 function logout(silent) {
   S.session = null; S.center = null; S.data = {}; S.att = freshAtt(); S.drawer = false; S.dest = 'home';
   localStorage.removeItem('tg.session'); localStorage.removeItem('tg.center');
-  Object.keys(localStorage).filter(k => k.indexOf('tg.c.') === 0).forEach(k => localStorage.removeItem(k));
+  Object.keys(localStorage).filter(k => k.indexOf('tg.c.') === 0 || k.indexOf('tg.draft|') === 0).forEach(k => localStorage.removeItem(k));
   if (silent) toast('انتهت الجلسة. سجّل الدخول من جديد.');
   paint();
 }
 
 // ============================================================ camera scan (only where the browser has a QR reader)
+/*
+ * QR reading. Chrome and Android have a built-in barcode reader (BarcodeDetector). iPhone Safari does not,
+ * so the code is read in JavaScript with jsQR (a free, open-source decoder loaded from jsDelivr).
+ * The camera itself works in iPhone Safari (https + a button press), so the live scan works everywhere.
+ */
+let jsQRPromise = null;
+function loadJsQR() {
+  if (window.jsQR) return Promise.resolve(window.jsQR);
+  if (!jsQRPromise) {
+    jsQRPromise = new Promise((resolve, reject) => {
+      const s = document.createElement('script');
+      s.src = 'https://cdn.jsdelivr.net/npm/jsqr@1.4.0/dist/jsQR.js';
+      s.onload = () => (window.jsQR ? resolve(window.jsQR) : reject(new Error('jsQR')));
+      s.onerror = () => { jsQRPromise = null; reject(new Error('jsQR')); };
+      document.head.appendChild(s);
+    });
+  }
+  return jsQRPromise;
+}
+
+/** Reads a QR code from the pixels of a canvas. Returns the text, or null. */
+function decodeCanvas(canvas, jsQR) {
+  const ctx = canvas.getContext('2d', { willReadFrequently: true });
+  const img = ctx.getImageData(0, 0, canvas.width, canvas.height);
+  const res = jsQR(img.data, img.width, img.height, { inversionAttempts: 'attemptBoth' });
+  return res && res.data ? res.data : null;
+}
+
+function cameraErrorText(e) {
+  const name = e && e.name ? e.name : '';
+  if (name === 'NotAllowedError' || name === 'SecurityError') {
+    return 'الكاميرا ممنوعة. في iPhone: الإعدادات ← Safari ← الكاميرا ← اسمح. ثم حاول مجدداً.';
+  }
+  if (name === 'NotFoundError' || name === 'OverconstrainedError') return 'لا توجد كاميرا متاحة على هذا الجهاز.';
+  return 'لا يمكن فتح الكاميرا. اضغط «التقاط صورة للرمز» أو اكتب الرمز.';
+}
+
 async function openCamera() {
-  if (!('BarcodeDetector' in window) || !(navigator.mediaDevices && navigator.mediaDevices.getUserMedia)) {
-    return toast('المسح بالكاميرا غير مدعوم في هذا المتصفح. اكتب الرمز يدوياً.');
+  if (!(navigator.mediaDevices && navigator.mediaDevices.getUserMedia)) {
+    return toast('هذا المتصفح لا يفتح الكاميرا. اضغط «التقاط صورة للرمز» أو اكتب الرمز.');
+  }
+  // the camera is requested straight from the button press (iPhone needs that)
+  let stream;
+  try {
+    stream = await navigator.mediaDevices.getUserMedia({ video: { facingMode: { ideal: 'environment' } }, audio: false });
+  } catch (e) {
+    return toast(cameraErrorText(e));
   }
   const ov = document.createElement('div');
   ov.className = 'overlay'; ov.id = 'camov';
   ov.innerHTML = '<div class="sheet" style="text-align:center"><video id="cam" class="video-box" playsinline muted autoplay></video>' +
-    '<button class="btn alt" style="margin-top:12px" data-act="qrCameraStop">إغلاق</button></div>';
+    '<p class="hint" style="margin:10px 0">وجّه الكاميرا نحو الرمز وانتظر لحظة.</p>' +
+    '<button class="btn alt" data-act="qrCameraStop">إغلاق</button></div>';
   document.body.appendChild(ov);
+  S.cam = stream;
+  const v = document.getElementById('cam');
+  v.setAttribute('playsinline', '');
+  v.muted = true;
+  v.srcObject = stream;
+  try { await v.play(); } catch (e) { /* iOS starts it with autoplay */ }
+
+  const native = 'BarcodeDetector' in window ? new BarcodeDetector({ formats: ['qr_code'] }) : null;
+  let jsqr = null;
+  if (!native) {
+    try { jsqr = await loadJsQR(); } catch (e) {
+      closeCamera();
+      return toast('لا يمكن تحميل قارئ الرموز. تحقق من الإنترنت، أو اكتب الرمز.');
+    }
+  }
+  const canvas = document.createElement('canvas');
+  const tick = async () => {
+    if (!S.cam) return;
+    try {
+      let code = null;
+      if (native) {
+        const found = await native.detect(v);
+        if (found.length) code = found[0].rawValue;
+      } else if (v.videoWidth) {
+        // a smaller frame is enough for a QR code and keeps the phone fast
+        const w = Math.min(v.videoWidth, 640);
+        canvas.width = w;
+        canvas.height = Math.round(v.videoHeight * w / v.videoWidth);
+        canvas.getContext('2d', { willReadFrequently: true }).drawImage(v, 0, 0, canvas.width, canvas.height);
+        code = decodeCanvas(canvas, jsqr);
+      }
+      if (code) {
+        closeCamera();
+        S.form.qrCode = code;
+        paint();
+        await actions.qrSubmit();
+        return;
+      }
+    } catch (e) { /* keep scanning */ }
+    S.camTimer = setTimeout(tick, 250);
+  };
+  tick();
+}
+
+/** Reads the QR code from a photo taken with the phone's camera (always works, also on iPhone). */
+async function scanPhoto(file) {
+  let jsqr;
+  try { jsqr = await loadJsQR(); } catch (e) {
+    return toast('لا يمكن تحميل قارئ الرموز. تحقق من الإنترنت، أو اكتب الرمز.');
+  }
+  let url = null;
   try {
-    const stream = await navigator.mediaDevices.getUserMedia({ video: { facingMode: 'environment' } });
-    S.cam = stream;
-    const v = document.getElementById('cam');
-    v.srcObject = stream;
-    const detector = new BarcodeDetector({ formats: ['qr_code'] });
-    const tick = async () => {
-      if (!S.cam) return;
-      try {
-        const found = await detector.detect(v);
-        if (found.length) {
-          closeCamera();
-          S.form.qrCode = found[0].rawValue;
-          paint();
-          await actions.qrSubmit();
-          return;
-        }
-      } catch (e) { /* keep scanning */ }
-      S.camTimer = setTimeout(tick, 400);
-    };
-    tick();
+    url = URL.createObjectURL(file);
+    const img = new Image();
+    img.src = url;
+    await img.decode();
+    const scale = Math.min(1, 1400 / Math.max(img.naturalWidth, img.naturalHeight));
+    const canvas = document.createElement('canvas');
+    canvas.width = Math.round(img.naturalWidth * scale);
+    canvas.height = Math.round(img.naturalHeight * scale);
+    canvas.getContext('2d', { willReadFrequently: true }).drawImage(img, 0, 0, canvas.width, canvas.height);
+    const code = decodeCanvas(canvas, jsqr);
+    if (!code) return toast('لم يُعثر على رمز في الصورة. صوّر الرمز كاملاً وبوضوح ثم حاول مجدداً.');
+    S.form.qrCode = code;
+    paint();
+    await actions.qrSubmit();
   } catch (e) {
-    closeCamera();
-    toast('لا يمكن فتح الكاميرا. اكتب الرمز يدوياً.');
+    toast('تعذّر قراءة الصورة. اكتب الرمز يدوياً.');
+  } finally {
+    if (url) URL.revokeObjectURL(url);
   }
 }
 function closeCamera() {
@@ -949,7 +1315,7 @@ function applyTheme() {
   applyTheme();
   if (S.session && S.center) {
     paint();                    // shows at once what is saved on the phone
-    actions.go({ d: S.dest });  // then loads what is new
+    actions.go({ d: S.dest }).then(() => prefetchAll());  // then loads what is new
   } else {
     paint();
   }
