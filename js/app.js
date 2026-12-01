@@ -4,8 +4,8 @@
 
 // ============================================================ settings
 const API_URL = 'https://script.google.com/macros/s/AKfycbw0oU6NGphnjOowb1XWzdHcpESgh0eG78vFlKOhG_iNHF6_5S9mg7QHAPW3OmQiD242tQ/exec';
-const VERSION = '2.1.2';
-const API_VERSION = '2.1.0';   // must equal API_VERSION in backend/Code.gs; otherwise the server was not redeployed
+const VERSION = '2.2.0';
+const API_VERSION = '2.2.0';   // must equal API_VERSION in backend/Code.gs; otherwise the server was not redeployed
 let serverOutdated = false;
 const CENTERS = {
   ouahsnan: { nameAr: 'مركز واحسنان للتكوين و الدعم المدرسي', logo: 'img/logo_ouahsnan.png' },
@@ -386,14 +386,15 @@ function attBlocks(onlySelected) {
   const a = S.att;
   const list = a.students || [];
   let out;
-  if (!a.groups.length) out = [{ label: 'الكل', number: 1, group: null, students: list }];
+  if (!a.groups.length) out = [{ label: 'الكل', group: null, students: list }];
   else {
-    const groups = a.groups.slice().sort((x, y) => x.number - y.number);
+    // the groups in the order of the Grouping tab; the order of archiving decides their exit rows (see slotForLabel)
+    const groups = a.groups;
     const memberOf = s => groups.find(g => (g.students || []).some(n => norm(n) === norm(s.name)));
     out = [];
     groups.forEach((g, i) => {
       const members = list.filter(s => { const o = memberOf(s); return o === g || (!o && i === 0); });
-      if (members.length) out.push({ label: g.name, number: g.number, group: g, students: members });
+      if (members.length) out.push({ label: g.name, group: g, students: members });
     });
   }
   if (onlySelected && a.selected) out = out.filter(b => b.label === a.selected);
@@ -401,17 +402,25 @@ function attBlocks(onlySelected) {
 }
 const attOrder = () => attBlocks(true).flatMap(b => b.students);
 
-/** The exit rows of this subject's groups: every group needs 1, 2 or 3, and no two groups may share one. */
-function attNumberProblem() {
-  const gs = S.att.groups || [];
-  const bad = gs.filter(g => !(g.number >= 1 && g.number <= 3));
-  if (bad.length) return 'رقم المجموعة «' + bad[0].name + '» غير واضح: ضع 1 أو 2 أو 3 في اسمها (مثلاً: المجموعة 2).';
-  const seen = {};
-  for (const g of gs) {
-    if (seen[g.number]) return 'المجموعتان «' + seen[g.number] + '» و«' + g.name + '» تأخذان نفس سطر الخروج. صحّح أسماءهما في Grouping.';
-    seen[g.number] = g.name;
+/**
+ * The exit row of a group = 4 + its slot (1 = row 5, 2 = row 6, 3 = row 7). The slot is the order of archiving:
+ * a group archived today keeps its slot; a new group takes the first free slot. Same rule as the Android app.
+ */
+function slotForLabel(label) {
+  const today = S.att.today || { details: {}, exits: {} };
+  const det = today.details || {};
+  const key = norm(label);
+  if (det[key] && det[key].slot) return det[key].slot;
+  const used = {};
+  Object.keys(det).forEach(k => { if (det[k].slot) used[det[k].slot] = true; });
+  for (let k = 1; k <= 3; k++) {
+    if (!used[k] && !(today.exits || {})[k]) return k;
   }
   return null;
+}
+function predictedPill(label) {
+  const slot = slotForLabel(label);
+  return slot ? '<span class="pill">السطر ' + (4 + slot) + '</span>' : '<span class="pill err">لا يوجد سطر متاح</span>';
 }
 function serverNotice() {
   if (!serverOutdated) return '';
@@ -441,7 +450,7 @@ function prefillEntries() {
       start: saved.start || lesson.start || '',
       end: lesson.end || '',
       type: saved.type || lesson.type || '',
-      exit: today.exits[b.number] || '',
+      exit: (slotForLabel(b.label) && today.exits[slotForLabel(b.label)]) || '',
     };
   });
   const d = S.att.draftKey ? load(S.att.draftKey) : null;
@@ -516,14 +525,12 @@ function legendLine(k, color, title, rule) {
 
 function blocksCard(blocks) {
   const types = (S.data['as:' + S.center] || {}).lessonTypes || [];
-  const problem = attNumberProblem();
-  if (problem) return '<div class="notice err">' + esc(problem) + '</div>' + card('info', 'معلومات الحصة', '<p class="hint">' + esc(problem) + '</p>');
   return card('info', 'معلومات الحصة', '<p class="hint" style="margin:-4px 0 10px">البداية والنوع والخروج لكل مجموعة. الخروج يُكتب في السطر 5 للمجموعة 1، و6 للمجموعة 2، و7 للمجموعة 3.</p>' +
     blocks.map((b, i) => {
       const e = entry(b.label);
       const list = e.type && types.indexOf(e.type) < 0 ? types.concat([e.type]) : types;
       return (i ? '<hr class="sep">' : '') +
-        '<div class="row block-head"><b class="grow">' + esc(b.label) + '</b><span class="pill soft">' + b.students.length + ' تلميذ</span><span class="pill">السطر ' + (4 + b.number) + '</span></div>' +
+        '<div class="row block-head"><b class="grow">' + esc(b.label) + '</b><span class="pill soft">' + b.students.length + ' تلميذ</span>' + predictedPill(b.label) + '</div>' +
         '<div class="row"><div class="grow field"><label>البداية</label><input class="input" type="time" data-entry="' + esc(b.label) + '|start" value="' + esc(e.start) + '"></div>' +
         '<div class="grow field"><label>النهاية</label><input class="input" type="time" data-entry="' + esc(b.label) + '|end" value="' + esc(e.end) + '"></div></div>' +
         '<div class="field" style="margin-top:10px"><label>وقت خروج ' + esc(b.label) + '</label><input class="input" type="time" data-entry="' + esc(b.label) + '|exit" value="' + esc(e.exit) + '"></div>' +
@@ -668,7 +675,7 @@ function viewAttendance() {
   if (S.att.groups.length) {
     h += card('groups', '2. المجموعة (اختياري)', '<div class="chips">' +
       '<button class="chip ' + (!S.att.selected ? 'on' : '') + '" data-act="selGroup" data-n="">كل التلاميذ</button>' +
-      S.att.groups.slice().sort((x, y) => x.number - y.number).map(g => '<button class="chip ' + (S.att.selected === g.name ? 'on' : '') + '" data-act="selGroup" data-n="' + esc(g.name) + '">' + esc(g.name) + (S.att.done.indexOf(g.number) >= 0 ? ' ✓ مسجّلة' : '') + '</button>').join('') + '</div>', 'b');
+      S.att.groups.map(g => '<button class="chip ' + (S.att.selected === g.name ? 'on' : '') + '" data-act="selGroup" data-n="' + esc(g.name) + '">' + esc(g.name) + (S.att.done.indexOf(norm(g.name)) >= 0 ? ' ✓ مسجّلة' : '') + '</button>').join('') + '</div>', 'b');
   }
   const blocks = attBlocks(true);
   h += blocksCard(blocks);
@@ -685,8 +692,6 @@ function viewAttendance() {
 async function submitAtt() {
   const a = S.att.assignment;
   if (!a || S.att.busy) return;
-  const problem = attNumberProblem();
-  if (problem) return toast(problem);
   const blocks = attBlocks(true).filter(b => b.students.some(s => (S.att.codes[s.row] || '').trim() !== ''));
   if (!blocks.length) return toast('أدخل رمزاً واحداً على الأقل قبل الحفظ.');
   const plan = [];
@@ -709,11 +714,10 @@ async function submitAtt() {
   if (bad.length) return toast('رموز غير صالحة: ' + bad.slice(0, 3).join('، ') + '. التأخر يُكتب هكذا: L(4) أو L12(4).');
   S.att.busy = true; paint();
   try {
-    for (const p of plan.sort((x, y) => x.b.number - y.b.number)) {
-      const exits = {};
-      exits[p.b.number] = p.exit;
+    for (const p of plan) {
+      // one group at a time, in the order shown: the first group archived takes row 5, the next row 6, then row 7
       await api('save', { center: S.center, level: a.level, subject: a.subject, group: p.b.group ? p.b.group.name : null,
-        date: todayKey(), start: p.start, type: p.type, exits: exits, grades: p.grades });
+        date: todayKey(), start: p.start, type: p.type, exit: p.exit, grades: p.grades });
       p.b.students.forEach(s => { delete S.att.codes[s.row]; });
       saveDraft();
     }
