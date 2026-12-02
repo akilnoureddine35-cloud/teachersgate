@@ -4,7 +4,7 @@
 
 // ============================================================ settings
 const API_URL = 'https://script.google.com/macros/s/AKfycbw0oU6NGphnjOowb1XWzdHcpESgh0eG78vFlKOhG_iNHF6_5S9mg7QHAPW3OmQiD242tQ/exec';
-const VERSION = '2.2.0';
+const VERSION = '2.2.1';
 const API_VERSION = '2.2.0';   // must equal API_VERSION in backend/Code.gs; otherwise the server was not redeployed
 let serverOutdated = false;
 const CENTERS = {
@@ -208,7 +208,7 @@ async function prefetchAll() {
 const freshAtt = () => ({
   assignment: null, selected: null, students: [], flags: {}, groups: [], done: [], today: { details: {}, exits: {} },
   entries: {}, codes: {}, keypad: false, kIdx: 0, busy: false, flagList: null, flagKey: null, draftKey: null,
-  lateOpen: false, lateMinutes: '', loading: false,
+  lateOpen: false, lateMinutes: '', loading: false, catOpen: null,
 });
 const S = {
   session: load('tg.session'),
@@ -235,7 +235,7 @@ function paint() {
   if (!S.center) { document.body.dataset.center = ''; app.innerHTML = pickView(); return; }
   document.body.dataset.center = S.center;
   const d = DEST[S.dest] || DEST.home;
-  app.innerHTML = topbarHtml(d) + '<main class="content">' + serverNotice() + contentOf(S.dest) + '</main>' + bottomNavHtml(d) + drawerHtml() + flagOverlay() + lateOverlay();
+  app.innerHTML = topbarHtml(d) + '<main class="content">' + serverNotice() + contentOf(S.dest) + '</main>' + bottomNavHtml(d) + drawerHtml() + flagOverlay() + lateOverlay() + catOverlay();
 }
 
 function topbarHtml(d) {
@@ -277,6 +277,21 @@ function drawerHtml() {
     '<div class="drawer-foot">' +
     (multi ? '<button class="ditem" data-act="swap">' + ico('swap_horiz') + 'تبديل المركز</button>' : '') +
     '<button class="ditem danger" data-act="logout">' + ico('logout') + 'تسجيل الخروج</button></div></aside>';
+}
+
+const CAT_TITLE = { present: 'الحاضرون', absent: 'الغائبون', late: 'المتأخرون', other: 'حالات أخرى (H / S / M)', none: 'بدون بيانات (X / فارغ / -)' };
+/** Tapping a box of the summary lists its students with their codes (the APK does the same). */
+function catOverlay() {
+  const cat = S.att.catOpen;
+  if (!cat || S.dest !== 'attendance') return '';
+  const list = attOrder().filter(s => categoryOf(S.att.codes[s.row]) === cat);
+  const rows = list.length
+    ? list.map(s => '<div class="row note-line"><div class="grow"><b>' + esc(s.name) + '</b></div><span class="pill soft">' + esc(S.att.codes[s.row] || 'X') + '</span></div>').join('')
+    : '<div class="muted">لا يوجد تلاميذ في هذه الخانة.</div>';
+  // a tap inside the white box does nothing; only the dark background or the close button closes it (see actions.catClose)
+  return '<div class="overlay" data-act="catClose"><div class="sheet">' +
+    '<div class="row" style="margin-bottom:10px"><b class="grow" style="font-size:17px">' + esc(CAT_TITLE[cat] || '') + '</b><span class="pill">' + list.length + '</span></div>' +
+    rows + '<button class="btn alt" data-act="catClose" style="margin-top:12px">إغلاق</button></div></div>';
 }
 
 function flagOverlay() {
@@ -381,24 +396,44 @@ function viewTimetable() {
 }
 
 // ============================================================ attendance
-/** Blocks of the send: one per group (students in no group join the first group), or the whole class. */
+/** The listed students who are in this group. A student in several groups is in each of them (as in the APK). */
+function membersOf(g, list) {
+  const names = new Set((g.students || []).map(n => norm(n)));
+  return list.filter(s => names.has(norm(s.name)));
+}
+
+/**
+ * Blocks of the send (same rules as AttendanceViewModel.blocks in the APK):
+ *  - a group is selected -> its members only, even those who are also in another group;
+ *  - no group selected -> one block per group in the order of the Grouping tab; a student in several groups is sent
+ *    once, with the first of them; a student in no group joins the first group;
+ *  - no groups for this subject -> the whole class.
+ * The order of archiving decides the exit rows (see slotForLabel).
+ */
 function attBlocks(onlySelected) {
   const a = S.att;
   const list = a.students || [];
-  let out;
-  if (!a.groups.length) out = [{ label: 'الكل', group: null, students: list }];
-  else {
-    // the groups in the order of the Grouping tab; the order of archiving decides their exit rows (see slotForLabel)
-    const groups = a.groups;
-    const memberOf = s => groups.find(g => (g.students || []).some(n => norm(n) === norm(s.name)));
-    out = [];
-    groups.forEach((g, i) => {
-      const members = list.filter(s => { const o = memberOf(s); return o === g || (!o && i === 0); });
-      if (members.length) out.push({ label: g.name, group: g, students: members });
-    });
+  if (!a.groups.length) return [{ label: 'الكل', group: null, students: list }];
+  if (onlySelected && a.selected) {
+    const g = a.groups.find(x => x.name === a.selected);
+    return g ? [{ label: g.name, group: g, students: membersOf(g, list) }] : [];
   }
-  if (onlySelected && a.selected) out = out.filter(b => b.label === a.selected);
+  const sets = a.groups.map(g => new Set((g.students || []).map(n => norm(n))));
+  const firstOf = s => sets.findIndex(set => set.has(norm(s.name)));
+  const out = [];
+  a.groups.forEach((g, i) => {
+    const members = list.filter(s => { const k = firstOf(s); return k === i || (k < 0 && i === 0); });
+    if (members.length) out.push({ label: g.name, group: g, students: members });
+  });
   return out;
+}
+
+/** One block per group with all its members: the start, type and exit of every group are prefilled from these. */
+function allGroupBlocks() {
+  const a = S.att;
+  const list = a.students || [];
+  if (!a.groups.length) return [{ label: 'الكل', group: null, students: list }];
+  return a.groups.map(g => ({ label: g.name, group: g, students: membersOf(g, list) }));
 }
 const attOrder = () => attBlocks(true).flatMap(b => b.students);
 
@@ -442,7 +477,7 @@ function prefillEntries() {
   Object.keys(today.codes || {}).forEach(row => { if (!S.att.codes[row]) S.att.codes[row] = today.codes[row]; });
   const lessons = S.data.tt ? S.data.tt.lessons.filter(l => l.center === S.center && l.date === todayKey() &&
     norm(l.level) === norm(a.level) && norm(l.subject) === norm(a.subject)) : [];
-  attBlocks(false).forEach(b => {
+  allGroupBlocks().forEach(b => {
     if (S.att.entries[b.label]) return;
     const lesson = lessonFor(lessons, b.group) || {};
     const saved = today.details[norm(b.label)] || {};
@@ -571,7 +606,7 @@ function summaryHtml() {
   const counts = { present: 0, absent: 0, late: 0, other: 0, none: 0 };
   attOrder().forEach(s => { counts[categoryOf(S.att.codes[s.row])]++; });
   return [['present', 'حاضر', 'var(--ok)'], ['absent', 'غائب', 'var(--err)'], ['late', 'متأخر', 'var(--warn)'], ['other', 'أخرى', 'var(--blue)'], ['none', 'بدون بيانات', 'var(--muted)']]
-    .map(x => '<div class="stat" style="color:' + x[2] + '"><b>' + counts[x[0]] + '</b><span>' + x[1] + '</span></div>').join('');
+    .map(x => '<div class="stat" data-act="catOpen" data-c="' + x[0] + '" style="color:' + x[2] + '"><b>' + counts[x[0]] + '</b><span>' + x[1] + '</span></div>').join('');
 }
 function refreshSummary() {
   const el = document.getElementById('summary');
@@ -682,7 +717,7 @@ function viewAttendance() {
   h += '<div class="chips modes"><button class="chip ' + (!S.att.keypad ? 'on' : '') + '" data-act="setKeypad" data-v="0">' + ico('list') + ' قائمة التلاميذ</button>' +
     '<button class="chip ' + (S.att.keypad ? 'on' : '') + '" data-act="setKeypad" data-v="1">' + ico('dialpad') + ' لوحة الرموز (تالي)</button></div>';
   h += S.att.keypad ? keypadPanel() : listPanel(blocks);
-  h += '<div class="stats-row" id="summary">' + summaryHtml() + '</div>';
+  h += '<div class="stats-row" id="summary">' + summaryHtml() + '</div><p class="hint center">اضغط على أي خانة لرؤية التلاميذ المعنيين</p>';
   h += attLegend();
   h += '<button class="btn" data-act="saveAtt" ' + (S.att.busy ? 'disabled' : '') + '>' + (S.att.busy ? '<span class="spin"></span>' : ico('send') + ' حفظ الحصة') + '</button>' +
     '<p class="hint center">كل مجموعة تُرسل كأنها حصة مستقلة. التلميذ الذي لم يأخذ رمزاً يُسجَّل «X».</p>';
@@ -949,7 +984,12 @@ const actions = {
     await selectAssign(a, l);
   },
   selAssign: async d => { await selectAssign(assignmentsOf()[+d.i], null); },
-  selGroup: d => { S.att.selected = d.n || null; paint(); },
+  selGroup: d => { S.att.selected = d.n || null; S.att.kIdx = 0; paint(); },
+  catOpen: d => { S.att.catOpen = d.c; paint(); },
+  catClose: (d, el, ev) => {
+    if (el.classList.contains('overlay') && ev && ev.target !== el) return;
+    S.att.catOpen = null; paint();
+  },
   attType: d => { entry(d.l).type = d.t; saveDraft(); paint(); },
   setKeypad: d => { S.att.keypad = d.v === '1'; S.att.kIdx = 0; paint(); },
   quick: d => {
