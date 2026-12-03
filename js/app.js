@@ -5,7 +5,7 @@
 // ============================================================ settings
 const API_URL = 'https://script.google.com/macros/s/AKfycbw0oU6NGphnjOowb1XWzdHcpESgh0eG78vFlKOhG_iNHF6_5S9mg7QHAPW3OmQiD242tQ/exec';
 const VERSION = '2.2.1';
-const API_VERSION = '2.2.0';   // must equal API_VERSION in backend/Code.gs; otherwise the server was not redeployed
+const API_VERSION = '2.2.1';   // must equal API_VERSION in backend/Code.gs; otherwise the server was not redeployed
 let serverOutdated = false;
 const CENTERS = {
   ouahsnan: { nameAr: 'مركز واحسنان للتكوين و الدعم المدرسي', logo: 'img/logo_ouahsnan.png' },
